@@ -5,3 +5,4 @@
 /console/dist/
 /console/coverage/
 /console/*.tsbuildinfo
+/data/demo_inputs/*

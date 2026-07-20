@@ -58,9 +58,33 @@ export interface SessionSnapshot {
   storage: string;
   active: boolean;
   person_present: boolean;
-  perception_source: "MOCK";
-  interaction_source: "NONE" | "MOCK_ASR" | "TEXT";
+  perception_source: "MOCK" | "CAMERA" | "VIDEO" | "STATIC_SYNTHETIC";
+  interaction_source:
+    | "NONE"
+    | "MOCK_ASR"
+    | "TEXT"
+    | "STEPAUDIO_ASR"
+    | "TEXT_FALLBACK_PENDING"
+    | "TEXT_FALLBACK";
   last_text_input: string | null;
+  runtime_mode: "MOCK" | "LIVE";
+  model_source: "MOCK_STEP3" | "NOT_CALLED" | "STEP3" | "RULE_FALLBACK";
+  degraded_reasons: string[];
+  component_health: Record<
+    string,
+    { available: boolean; status: string; latency_ms: number }
+  >;
+}
+
+export interface LiveHealth {
+  mode: "LIVE_WITH_SAFE_FALLBACKS";
+  components: Array<{
+    component: string;
+    available: boolean;
+    status: string;
+    latency_ms: number;
+  }>;
+  raw_media_persisted: false;
 }
 
 export interface AuditEvent {

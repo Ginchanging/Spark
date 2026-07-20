@@ -96,6 +96,10 @@ class SessionState:
     perception_source: str = "MOCK"
     interaction_source: str = "NONE"
     last_text_input: str | None = None
+    runtime_mode: str = "MOCK"
+    model_source: str = "MOCK_STEP3"
+    degraded_reasons: list[str] = field(default_factory=list)
+    component_health: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def snapshot(self, event_count: int, *, persistent: bool = False) -> dict[str, Any]:
         def dump(value: Any) -> Any:
@@ -127,6 +131,10 @@ class SessionState:
             "perception_source": self.perception_source,
             "interaction_source": self.interaction_source,
             "last_text_input": self.last_text_input,
+            "runtime_mode": self.runtime_mode,
+            "model_source": self.model_source,
+            "degraded_reasons": list(self.degraded_reasons),
+            "component_health": self.component_health,
         }
 
 
@@ -254,27 +262,111 @@ class Orchestrator:
             except Step3MockTimeout:
                 return self._transition(session, DemoState.MODEL_TIMEOUT, {"mock": True})
 
-            decision = evaluate_clarification(session.step3_output.state_hypotheses)
+            return self._apply_policy(session)
+
+    def begin_live_session(
+        self,
+        *,
+        perception_source: str,
+        degraded_reasons: list[str],
+    ) -> SessionState:
+        """Create a live-mode session after a confirmed person-appearance edge."""
+        with self._lock:
+            self.initialize_persistence()
+            session = SessionState(
+                session_id=f"session-{uuid4().hex}",
+                runtime_mode="LIVE",
+                perception_source=perception_source,
+                model_source="NOT_CALLED",
+                degraded_reasons=list(dict.fromkeys(degraded_reasons)),
+            )
+            self.sessions[session.session_id] = session
             self.audit_log.record(
                 session_id=session.session_id,
-                event_type="POLICY_CLARIFICATION_DECISION",
-                payload={
-                    "required": decision.required,
-                    "top_confidence": decision.top_confidence,
-                    "confidence_gap": decision.confidence_gap,
-                    "reason_codes": list(decision.reason_codes),
-                    "model_prose_used_as_command": False,
-                },
-                status="SUCCEEDED",
-                source_agent="policy-engine",
+                event_type="SESSION_CREATED",
+                payload={"initial_state": DemoState.IDLE.value, "runtime_mode": "LIVE"},
+                status="CREATED",
+                source_agent="live-coordinator",
             )
-            if decision.required:
-                return self._transition(
-                    session,
-                    DemoState.CLARIFICATION_REQUIRED,
-                    {"reason_codes": list(decision.reason_codes)},
+            session.person_present = True
+            self._transition(
+                session,
+                DemoState.PERSON_DETECTED,
+                {"source": perception_source, "degraded": bool(degraded_reasons)},
+            )
+
+            raw_request = {
+                "request_id": f"request-{uuid4().hex}",
+                "source_agent": "weather-agent",
+                "destination": "WEATHER_API",
+                "network_scope": "INTERNET",
+                "payload": {"city_code": "310000"},
+                "created_at": self._now(),
+            }
+            try:
+                weather_response = self.connector.send(raw_request)
+                approved = self.connector.sent_requests[-1]
+                self.audit_log.record(
+                    session_id=session.session_id,
+                    event_type="INTERNET_MOCK_REQUEST",
+                    payload={
+                        "destination": approved.destination.value,
+                        "outbound_payload": approved.payload,
+                        "via_external_connector": True,
+                        "mock": True,
+                    },
+                    status="SUCCEEDED",
+                    network_scope=NetworkScope.INTERNET,
+                    source_agent="external-connector",
+                    latency_ms=weather_response.latency_ms,
                 )
-            return self._prepare_actions(session)
+                weather = weather_response.body if isinstance(weather_response.body, dict) else {}
+            except (ConnectorRejectedError, MockConnectorTransportError):
+                weather = {"condition": "fixed Demo weather", "source": "MOCK_FALLBACK"}
+                session.degraded_reasons.append("WEATHER_MOCK_FALLBACK")
+            self._transition(
+                session,
+                DemoState.CONTEXT_READY,
+                {"weather": weather, "mock": True, "source": "PHASE1B_CONNECTOR"},
+            )
+            return self._transition(
+                session, DemoState.LISTENING, {"input": "STEPAUDIO_OR_TEXT_FALLBACK"}
+            )
+
+    def mark_live_asr_fallback(self, session_id: str, reason: str) -> SessionState:
+        with self._lock:
+            session = self.get_session(session_id)
+            self._ensure_session_active(session)
+            if session.runtime_mode != "LIVE" or session.state is not DemoState.LISTENING:
+                raise InvalidOperation("live session is not waiting for ASR fallback")
+            if reason not in session.degraded_reasons:
+                session.degraded_reasons.append(reason)
+            session.interaction_source = "TEXT_FALLBACK_PENDING"
+            return session
+
+    def continue_live_pipeline(
+        self,
+        session_id: str,
+        *,
+        transcript: str,
+        interaction_source: str,
+        step3_output: Step3Output,
+        model_source: str,
+        degraded_reason: str | None = None,
+    ) -> SessionState:
+        with self._lock:
+            session = self.get_session(session_id)
+            self._ensure_session_active(session)
+            if session.runtime_mode != "LIVE" or session.state is not DemoState.LISTENING:
+                raise InvalidOperation("live session is not waiting for a transcript")
+            session.transcript = transcript
+            session.interaction_source = interaction_source
+            self._transition(session, DemoState.MOOD_ANALYSIS, {"source": interaction_source})
+            session.step3_output = step3_output
+            session.model_source = model_source
+            if degraded_reason and degraded_reason not in session.degraded_reasons:
+                session.degraded_reasons.append(degraded_reason)
+            return self._apply_policy(session)
 
     def clarify(self, session_id: str, answer: StateLabel) -> SessionState:
         with self._lock:
@@ -607,6 +699,32 @@ class Orchestrator:
             {"pending_action_id": session.music_action.action_id},
             action_id=session.music_action.action_id,
         )
+
+    def _apply_policy(self, session: SessionState) -> SessionState:
+        if session.step3_output is None:
+            raise InvalidOperation("Step3 output is required before policy evaluation")
+        decision = evaluate_clarification(session.step3_output.state_hypotheses)
+        self.audit_log.record(
+            session_id=session.session_id,
+            event_type="POLICY_CLARIFICATION_DECISION",
+            payload={
+                "required": decision.required,
+                "top_confidence": decision.top_confidence,
+                "confidence_gap": decision.confidence_gap,
+                "reason_codes": list(decision.reason_codes),
+                "model_prose_used_as_command": False,
+                "model_source": session.model_source,
+            },
+            status="SUCCEEDED",
+            source_agent="policy-engine",
+        )
+        if decision.required:
+            return self._transition(
+                session,
+                DemoState.CLARIFICATION_REQUIRED,
+                {"reason_codes": list(decision.reason_codes)},
+            )
+        return self._prepare_actions(session)
 
     def _expected_proposal(self, session: SessionState) -> ActionProposal | None:
         if session.state is DemoState.WAITING_MUSIC_AUTHORIZATION:

@@ -3,6 +3,7 @@ import type {
   MemoryRecord,
   PersistedAction,
   SessionSnapshot,
+  LiveHealth,
 } from "./types";
 
 export type MockScenario =
@@ -14,6 +15,12 @@ export type MockScenario =
   | "privacy_rejected";
 
 export type DemoText = "主要是身体累" | "主要是心情低落" | "其他原因";
+
+const LABEL_BY_TEXT: Record<DemoText, string> = {
+  "主要是身体累": "PHYSICAL_FATIGUE",
+  "主要是心情低落": "EMOTIONAL_LOW",
+  "其他原因": "OTHER",
+};
 
 export class APIError extends Error {
   constructor(
@@ -83,16 +90,63 @@ export const api = {
     jsonRequest<{ deleted: true }>(`/v1/memories/${memoryId}`, { method: "DELETE" }),
   getAction: (actionId: string) =>
     jsonRequest<PersistedAction>(`/v1/actions/${actionId}`),
+  liveHealth: () => jsonRequest<LiveHealth>("/v1/live/health"),
+  pollLive: () =>
+    jsonRequest<{
+      observation: {
+        person_present: boolean;
+        source: string;
+        degraded: boolean;
+        degraded_reasons: string[];
+        latency_ms: number;
+      };
+      session: SessionSnapshot | null;
+    }>("/v1/live/perception/poll", { method: "POST" }),
+  getLiveSession: (sessionId: string) =>
+    jsonRequest<SessionSnapshot>(`/v1/live/sessions/${sessionId}`),
+  getLiveEvents: async (sessionId: string) => {
+    const response = await jsonRequest<{ events: AuditEvent[] }>(
+      `/v1/live/sessions/${sessionId}/events`,
+    );
+    return response.events;
+  },
+  submitLiveTranscript: (sessionId: string) =>
+    jsonRequest<SessionSnapshot>(`/v1/live/sessions/${sessionId}/transcript`, {
+      method: "POST",
+      body: JSON.stringify({ text: "今天有点累" }),
+    }),
+  clarifyLive: (sessionId: string, text: DemoText) =>
+    jsonRequest<SessionSnapshot>(`/v1/live/sessions/${sessionId}/clarifications`, {
+      method: "POST",
+      body: JSON.stringify({ answer: LABEL_BY_TEXT[text] }),
+    }),
+  authorizeLive: (sessionId: string, actionId: string, approved: boolean) =>
+    jsonRequest<SessionSnapshot>(
+      `/v1/live/sessions/${sessionId}/actions/${actionId}/authorization`,
+      { method: "POST", body: JSON.stringify({ approved }) },
+    ),
+  resetLive: (sessionId: string) =>
+    jsonRequest<SessionSnapshot>(`/v1/live/sessions/${sessionId}/reset`, {
+      method: "POST",
+    }),
+  synthesizeLive: (sessionId: string) =>
+    jsonRequest<{
+      status: "READY" | "TEXT_ONLY";
+      source: string;
+      audio_ref: string | null;
+      latency_ms: number;
+    }>(`/v1/live/sessions/${sessionId}/tts`, { method: "POST" }),
 };
 
 export function connectEventStream(
   sessionId: string,
   onEvent: (event: AuditEvent) => void,
   onState: (state: "connecting" | "live" | "offline") => void,
+  mode: "mock" | "live" = "mock",
 ): () => void {
   const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
   const socket = new WebSocket(
-    `${protocol}//${window.location.host}/v1/mock/sessions/${sessionId}/events`,
+    `${protocol}//${window.location.host}/v1/${mode}/sessions/${sessionId}/events`,
   );
   onState("connecting");
   socket.onopen = () => onState("live");

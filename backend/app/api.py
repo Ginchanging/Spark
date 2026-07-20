@@ -11,6 +11,8 @@ from typing import Annotated, Any, Literal
 from pydantic import Field, ValidationError
 
 from backend.app.console_assets import ConsoleAssetResponse, ConsoleAssets
+from backend.app.adapters import AdapterError
+from backend.app.live import LiveCoordinator
 from backend.app.orchestrator import (
     InvalidOperation,
     MockScenario,
@@ -53,16 +55,22 @@ class ResetSessionRequest(StrictModel):
     pass
 
 
+class LiveTranscriptRequest(StrictModel):
+    text: Literal["今天有点累"]
+
+
 class DemoASGIApp:
     def __init__(
         self,
         orchestrator: Orchestrator | None = None,
         console_assets: ConsoleAssets | None = None,
+        live: LiveCoordinator | None = None,
     ) -> None:
         self.orchestrator = orchestrator or Orchestrator(
             persistence=SQLitePersistence()
         )
         self.console_assets = console_assets or ConsoleAssets()
+        self.live = live or LiveCoordinator(self.orchestrator)
 
     async def __call__(
         self,
@@ -98,6 +106,27 @@ class DemoASGIApp:
 
             if method == "GET" and path == "/health":
                 await _json_response(send, 200, {"status": "ok", "mode": "PURE_MOCK"})
+                return
+
+            if method == "GET" and path == "/v1/live/health":
+                await _json_response(send, 200, self.live.health())
+                return
+
+            if method == "POST" and path == "/v1/live/perception/poll":
+                ResetSessionRequest.model_validate(await _read_json(receive))
+                observation, session = self.live.poll()
+                await _json_response(
+                    send,
+                    200,
+                    {
+                        "observation": observation.public_dict(),
+                        "session": (
+                            self.orchestrator.snapshot(session.session_id)
+                            if session is not None
+                            else None
+                        ),
+                    },
+                )
                 return
 
             if method == "POST" and path == "/v1/mock/sessions":
@@ -141,6 +170,15 @@ class DemoASGIApp:
                 )
                 return
 
+            live_session_match = re.fullmatch(
+                r"/v1/live/sessions/([A-Za-z0-9._:-]+)", path
+            )
+            if method == "GET" and live_session_match:
+                await _json_response(
+                    send, 200, self.orchestrator.snapshot(live_session_match.group(1))
+                )
+                return
+
             event_match = re.fullmatch(
                 r"/v1/mock/sessions/([A-Za-z0-9._:-]+)/events", path
             )
@@ -154,6 +192,39 @@ class DemoASGIApp:
                 await _json_response(send, 200, {"events": events})
                 return
 
+            live_event_match = re.fullmatch(
+                r"/v1/live/sessions/([A-Za-z0-9._:-]+)/events", path
+            )
+            if method == "GET" and live_event_match:
+                session_id = live_event_match.group(1)
+                self.orchestrator.get_session(session_id)
+                events = [
+                    event.model_dump(mode="json")
+                    for event in self.orchestrator.audit_log.list_events(session_id)
+                ]
+                await _json_response(send, 200, {"events": events})
+                return
+
+            live_transcript_match = re.fullmatch(
+                r"/v1/live/sessions/([A-Za-z0-9._:-]+)/transcript", path
+            )
+            if method == "POST" and live_transcript_match:
+                request = LiveTranscriptRequest.model_validate(await _read_json(receive))
+                session = self.live.submit_fallback_transcript(
+                    live_transcript_match.group(1), request.text
+                )
+                await _json_response(send, 200, self.orchestrator.snapshot(session.session_id))
+                return
+
+            live_tts_match = re.fullmatch(
+                r"/v1/live/sessions/([A-Za-z0-9._:-]+)/tts", path
+            )
+            if method == "POST" and live_tts_match:
+                ResetSessionRequest.model_validate(await _read_json(receive))
+                result = self.live.synthesize_current_response(live_tts_match.group(1))
+                await _json_response(send, 200, result.as_dict())
+                return
+
             clarification_match = re.fullmatch(
                 r"/v1/mock/sessions/([A-Za-z0-9._:-]+)/clarifications", path
             )
@@ -161,6 +232,17 @@ class DemoASGIApp:
                 request = ClarificationRequest.model_validate(await _read_json(receive))
                 session = self.orchestrator.clarify(
                     clarification_match.group(1), request.answer
+                )
+                await _json_response(send, 200, self.orchestrator.snapshot(session.session_id))
+                return
+
+            live_clarification_match = re.fullmatch(
+                r"/v1/live/sessions/([A-Za-z0-9._:-]+)/clarifications", path
+            )
+            if method == "POST" and live_clarification_match:
+                request = ClarificationRequest.model_validate(await _read_json(receive))
+                session = self.orchestrator.clarify(
+                    live_clarification_match.group(1), request.answer
                 )
                 await _json_response(send, 200, self.orchestrator.snapshot(session.session_id))
                 return
@@ -185,6 +267,15 @@ class DemoASGIApp:
                 await _json_response(send, 200, self.orchestrator.snapshot(session.session_id))
                 return
 
+            live_reset_match = re.fullmatch(
+                r"/v1/live/sessions/([A-Za-z0-9._:-]+)/reset", path
+            )
+            if method == "POST" and live_reset_match:
+                ResetSessionRequest.model_validate(await _read_json(receive))
+                session = self.live.reset(live_reset_match.group(1))
+                await _json_response(send, 200, self.orchestrator.snapshot(session.session_id))
+                return
+
             authorization_match = re.fullmatch(
                 r"/v1/mock/sessions/([A-Za-z0-9._:-]+)/actions/"
                 r"([A-Za-z0-9._:-]+)/authorization",
@@ -195,6 +286,21 @@ class DemoASGIApp:
                 session = self.orchestrator.authorize(
                     authorization_match.group(1),
                     authorization_match.group(2),
+                    request.approved,
+                    simulate_failure=request.simulate_failure,
+                )
+                await _json_response(send, 200, self.orchestrator.snapshot(session.session_id))
+                return
+            live_authorization_match = re.fullmatch(
+                r"/v1/live/sessions/([A-Za-z0-9._:-]+)/actions/"
+                r"([A-Za-z0-9._:-]+)/authorization",
+                path,
+            )
+            if method == "POST" and live_authorization_match:
+                request = AuthorizationRequest.model_validate(await _read_json(receive))
+                session = self.orchestrator.authorize(
+                    live_authorization_match.group(1),
+                    live_authorization_match.group(2),
                     request.approved,
                     simulate_failure=request.simulate_failure,
                 )
@@ -221,12 +327,16 @@ class DemoASGIApp:
             await _json_response(send, 404, {"error": "ACTION_NOT_FOUND"})
         except InvalidOperation as error:
             await _json_response(send, 409, {"error": "INVALID_OPERATION", "detail": str(error)})
+        except AdapterError as error:
+            await _json_response(send, 503, {"error": error.code})
 
     async def _handle_websocket(
         self, scope: dict[str, Any], receive: ASGIReceive, send: ASGISend
     ) -> None:
         path = str(scope.get("path", "/"))
-        match = re.fullmatch(r"/v1/mock/sessions/([A-Za-z0-9._:-]+)/events", path)
+        match = re.fullmatch(
+            r"/v1/(?:mock|live)/sessions/([A-Za-z0-9._:-]+)/events", path
+        )
         first_message = await receive()
         if first_message.get("type") != "websocket.connect":
             await send({"type": "websocket.close", "code": 4400})
@@ -278,6 +388,7 @@ class DemoASGIApp:
                 self.orchestrator.initialize_persistence()
                 await send({"type": "lifespan.startup.complete"})
             elif message.get("type") == "lifespan.shutdown":
+                self.live.close()
                 await send({"type": "lifespan.shutdown.complete"})
                 return
 

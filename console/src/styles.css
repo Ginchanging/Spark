@@ -69,6 +69,7 @@ button {
 }
 button:hover:not(:disabled) { border-color: #63d9ce; background: #1a3d40; }
 button.primary { color: #041715; border-color: #59d7ca; background: #59d7ca; font-weight: 750; }
+button.live-button { color: #b8f8df; border-color: #3f8f70; background: #153529; font-weight: 700; }
 button.secondary { background: #101f21; }
 button.danger { color: #ffaea1; border-color: #653a36; background: #2b1918; }
 .session-meta { gap: 10px; min-width: 0; color: #748e91; font-size: 11px; }
@@ -96,6 +97,9 @@ button.danger { color: #ffaea1; border-color: #653a36; background: #2b1918; }
 .agent-list { margin-top: 11px; border-top: 1px solid #20383c; }
 .agent-list > div { display: flex; justify-content: space-between; gap: 10px; padding: 9px 2px; border-bottom: 1px solid #182d30; font-size: 12px; }
 .agent-list span { color: #789295; }.agent-list strong { color: #c7d7d9; font: 10px Consolas, monospace; text-align: right; }
+.live-health { display: grid; gap: 6px; margin-top: 11px; padding: 10px; border: 1px solid #2a4a43; background: #0b1c18; }
+.live-health > div { display: flex; justify-content: space-between; gap: 8px; color: #72938b; font-size: 10px; }
+.live-health code { color: #ffc879; font-size: 9px; }
 
 .transcript-block, .clarification-control { border: 1px solid #223c40; background: #0b1a1c; padding: 12px; margin-bottom: 10px; }
 .transcript-block p { margin: 8px 0 0; color: #d7e3e4; line-height: 1.55; }
@@ -111,6 +115,7 @@ small { color: #698689; font-size: 10px; }.clarification-control small { display
 .stage-number.policy { color: #ffcc77; border-color: #745a2d; }.stage-number.user { color: #c9a8ff; border-color: #665083; }.stage-number.result { color: #87dfff; border-color: #376779; }
 .stage-title { justify-content: space-between; gap: 8px; font-size: 12px; }.stage-title span { color: #668588; font-size: 10px; }
 .stage-content { min-width: 0; }.stage-content p { margin: 8px 0 0; color: #91a8aa; font-size: 12px; }
+.tts-control { display: flex; align-items: center; gap: 8px; margin-top: 9px; }
 .hypothesis { margin-top: 9px; }.hypothesis > div:first-child { display: flex; justify-content: space-between; font-size: 11px; }
 .confidence-track { height: 3px; margin-top: 5px; background: #1b3436; }.confidence-track i { display: block; height: 100%; background: #5bd8cc; }
 .recommendation-reasons { margin-top: 11px; padding-top: 9px; border-top: 1px solid #1e373a; }

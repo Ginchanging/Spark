@@ -15,6 +15,7 @@ import type {
   MemoryRecord,
   PersistedAction,
   SessionSnapshot,
+  LiveHealth,
 } from "./types";
 
 const SCENARIOS: Array<{ scenario: MockScenario; label: string; tone?: string }> = [
@@ -166,7 +167,11 @@ function App() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [textInput, setTextInput] = useState<DemoText>(TEXT_OPTIONS[0]);
+  const [livePolling, setLivePolling] = useState(false);
+  const [liveHealth, setLiveHealth] = useState<LiveHealth | null>(null);
+  const [ttsStatus, setTtsStatus] = useState<string | null>(null);
   const disconnectRef = useRef<(() => void) | null>(null);
+  const liveSessionRef = useRef<string | null>(null);
 
   const refreshMemories = useCallback(async () => {
     dispatch({ type: "memory", value: await api.listMemories() });
@@ -184,22 +189,27 @@ function App() {
     );
   }, []);
 
-  const openStream = useCallback((sessionId: string) => {
+  const openStream = useCallback((sessionId: string, mode: "mock" | "live" = "mock") => {
     disconnectRef.current?.();
     disconnectRef.current = connectEventStream(
       sessionId,
       (event) => dispatch({ type: "events", value: [event] }),
       (connection) => dispatch({ type: "connection", value: connection }),
+      mode,
     );
   }, []);
 
   const hydrate = useCallback(
     async (snapshot: SessionSnapshot, connect = true) => {
       dispatch({ type: "session", value: snapshot });
-      const events = await api.getEvents(snapshot.session_id);
+      const events = snapshot.runtime_mode === "LIVE"
+        ? await api.getLiveEvents(snapshot.session_id)
+        : await api.getEvents(snapshot.session_id);
       dispatch({ type: "events", value: events });
       await refreshActions(snapshot);
-      if (connect && snapshot.active) openStream(snapshot.session_id);
+      if (connect && snapshot.active) {
+        openStream(snapshot.session_id, snapshot.runtime_mode === "LIVE" ? "live" : "mock");
+      }
     },
     [openStream, refreshActions],
   );
@@ -211,8 +221,17 @@ function App() {
         await refreshMemories();
         const sessionId = sessionStorage.getItem("spark-demo-session-id");
         if (!sessionId) return;
-        const snapshot = await api.getSession(sessionId);
-        if (!cancelled) await hydrate(snapshot);
+        const mode = sessionStorage.getItem("spark-demo-session-mode");
+        const snapshot = mode === "live"
+          ? await api.getLiveSession(sessionId)
+          : await api.getSession(sessionId);
+        if (!cancelled) {
+          await hydrate(snapshot);
+          if (snapshot.runtime_mode === "LIVE" && snapshot.active) {
+            liveSessionRef.current = snapshot.session_id;
+            setLivePolling(true);
+          }
+        }
       } catch (restoreError) {
         sessionStorage.removeItem("spark-demo-session-id");
         if (!cancelled && !(restoreError instanceof APIError && restoreError.status === 404)) {
@@ -243,8 +262,11 @@ function App() {
     execute(async () => {
       disconnectRef.current?.();
       dispatch({ type: "new-session" });
+      setLivePolling(false);
+      liveSessionRef.current = null;
       const snapshot = await api.createSession(scenario);
       sessionStorage.setItem("spark-demo-session-id", snapshot.session_id);
+      sessionStorage.setItem("spark-demo-session-mode", "mock");
       await hydrate(snapshot);
       await refreshMemories();
     });
@@ -252,7 +274,11 @@ function App() {
   const submitText = () => {
     if (!state.session) return;
     void execute(async () => {
-      const snapshot = await api.submitText(state.session!.session_id, textInput);
+      const snapshot = state.session!.runtime_mode === "LIVE"
+        ? state.session!.state === "LISTENING"
+          ? await api.submitLiveTranscript(state.session!.session_id)
+          : await api.clarifyLive(state.session!.session_id, textInput)
+        : await api.submitText(state.session!.session_id, textInput);
       await hydrate(snapshot, false);
     });
   };
@@ -260,11 +286,9 @@ function App() {
   const decide = (proposal: ActionProposal | null, approved: boolean) => {
     if (!state.session || !proposal) return;
     void execute(async () => {
-      const snapshot = await api.authorize(
-        state.session!.session_id,
-        proposal.action_id,
-        approved,
-      );
+      const snapshot = state.session!.runtime_mode === "LIVE"
+        ? await api.authorizeLive(state.session!.session_id, proposal.action_id, approved)
+        : await api.authorize(state.session!.session_id, proposal.action_id, approved);
       await hydrate(snapshot, false);
     });
   };
@@ -272,10 +296,20 @@ function App() {
   const resetDemo = () => {
     if (!state.session) return;
     void execute(async () => {
-      const snapshot = await api.reset(state.session!.session_id);
+      const snapshot = state.session!.runtime_mode === "LIVE"
+        ? await api.resetLive(state.session!.session_id)
+        : await api.reset(state.session!.session_id);
       dispatch({ type: "session", value: snapshot });
-      dispatch({ type: "events", value: await api.getEvents(snapshot.session_id) });
+      dispatch({
+        type: "events",
+        value: snapshot.runtime_mode === "LIVE"
+          ? await api.getLiveEvents(snapshot.session_id)
+          : await api.getEvents(snapshot.session_id),
+      });
       sessionStorage.removeItem("spark-demo-session-id");
+      sessionStorage.removeItem("spark-demo-session-mode");
+      setLivePolling(false);
+      liveSessionRef.current = null;
       disconnectRef.current?.();
       dispatch({ type: "connection", value: "offline" });
     });
@@ -292,6 +326,54 @@ function App() {
       await api.deleteMemory(memory.memory_id);
       await refreshMemories();
     });
+
+  const startLive = () => {
+    disconnectRef.current?.();
+    dispatch({ type: "new-session" });
+    setError(null);
+    setLivePolling(true);
+    setTtsStatus(null);
+    void api.liveHealth().then(setLiveHealth).catch((healthError) => {
+      setError(humanError(healthError));
+    });
+  };
+
+  useEffect(() => {
+    if (!livePolling) return;
+    let cancelled = false;
+    let running = false;
+    const poll = async () => {
+      if (running) return;
+      running = true;
+      try {
+        const result = await api.pollLive();
+        if (cancelled || !result.session) return;
+        const isNew = liveSessionRef.current !== result.session.session_id;
+        liveSessionRef.current = result.session.session_id;
+        sessionStorage.setItem("spark-demo-session-id", result.session.session_id);
+        sessionStorage.setItem("spark-demo-session-mode", "live");
+        await hydrate(result.session, isNew);
+      } catch (pollError) {
+        if (!cancelled) setError(humanError(pollError));
+      } finally {
+        running = false;
+      }
+    };
+    void poll();
+    const timer = window.setInterval(() => void poll(), 1000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [hydrate, livePolling]);
+
+  const requestTTS = () => {
+    if (!state.session || state.session.runtime_mode !== "LIVE") return;
+    void execute(async () => {
+      const result = await api.synthesizeLive(state.session!.session_id);
+      setTtsStatus(`${result.status} · ${result.latency_ms} ms`);
+    });
+  };
 
   const session = state.session;
   const weatherTransition = transitionTo(state, "CONTEXT_READY");
@@ -317,6 +399,11 @@ function App() {
     live: "实时",
     offline: "离线",
   }[state.connection];
+  const canSubmitText = Boolean(
+    session?.active &&
+      (session.state === "CLARIFICATION_REQUIRED" ||
+        (session.runtime_mode === "LIVE" && session.state === "LISTENING")),
+  );
 
   const orderedHypotheses = useMemo(
     () =>
@@ -337,7 +424,11 @@ function App() {
           </div>
         </div>
         <div className="header-status">
-          <span className="pure-mock">PURE MOCK · 无物理动作</span>
+          <span className="pure-mock">
+            {session?.runtime_mode === "LIVE"
+              ? "LIVE ADAPTER · ACTIONS STILL MOCK"
+              : "PURE MOCK · 无物理动作"}
+          </span>
           <span className={`connection connection-${state.connection}`}>
             <i /> WebSocket {connectionLabel}
           </span>
@@ -347,6 +438,14 @@ function App() {
 
       <section className="command-bar" aria-label="Demo 场景控制">
         <div className="scenario-buttons">
+          <button
+            className="live-button"
+            data-testid="start-live"
+            disabled={busy || livePolling}
+            onClick={startLive}
+          >
+            {livePolling ? "正在低频感知…" : "启动真实 / 降级链"}
+          </button>
           {SCENARIOS.map((item) => (
             <button
               key={item.scenario}
@@ -380,7 +479,13 @@ function App() {
             data-testid="mock-scene"
           >
             <div className="scene-grid" />
-            <div className="room-label">LIVING ROOM · SYNTHETIC FRAME</div>
+            <div className="room-label">
+              {session?.perception_source === "CAMERA"
+                ? "CAMERA METADATA · RAW FRAME NOT STORED"
+                : session?.perception_source === "VIDEO"
+                  ? "APPROVED DEMO VIDEO · RAW FRAME NOT STORED"
+                  : "LIVING ROOM · SYNTHETIC STATIC SCENE"}
+            </div>
             <div className="person-shape"><span /><i /></div>
             {session?.person_present && (
               <div className="detection-box">
@@ -390,15 +495,37 @@ function App() {
             )}
             <div className="scene-footer">
               <span>{session?.person_present ? "● PERSON PRESENT" : "○ NO PERSON"}</span>
-              <span>CAMERA OFFLINE · MOCK ACTIVE</span>
+              <span>
+                {session?.runtime_mode === "LIVE"
+                  ? `${session.perception_source} · LOCAL ADAPTER`
+                  : "CAMERA OFFLINE · MOCK ACTIVE"}
+              </span>
             </div>
           </div>
           <div className="agent-list">
             <div><span>Vision Agent</span><strong>{session ? "MOCK_READY" : "IDLE"}</strong></div>
             <div><span>人物事件</span><strong>{session?.person_present ? "PERSON_DETECTED" : session && !session.active ? "PERSON_LEFT" : "—"}</strong></div>
-            <div><span>Step3-VL</span><strong>{session?.step3_output ? "STRUCTURED_OUTPUT" : session ? "NO_OUTPUT" : "IDLE"}</strong></div>
+            <div><span>Step3-VL</span><strong>{session?.model_source ?? (session?.step3_output ? "STRUCTURED_OUTPUT" : "IDLE")}</strong></div>
             <div><span>交互来源</span><strong>{session?.interaction_source ?? "NONE"}</strong></div>
           </div>
+          {(session?.runtime_mode === "LIVE" || liveHealth) && (
+            <div className="live-health" data-testid="live-health">
+              <span className="section-label">LOCAL ADAPTER HEALTH</span>
+              {Object.entries(session?.component_health ?? {}).map(([component, value]) => (
+                <div key={component}>
+                  <strong>{component}</strong>
+                  <span>{value.status} · {value.latency_ms} ms</span>
+                </div>
+              ))}
+              {!session && liveHealth?.components.map((component) => (
+                <div key={component.component}>
+                  <strong>{component.component}</strong>
+                  <span>{component.status} · {component.latency_ms} ms</span>
+                </div>
+              ))}
+              {session?.degraded_reasons.map((reason) => <code key={reason}>{reason}</code>)}
+            </div>
+          )}
         </section>
 
         <section className="panel decision-panel">
@@ -430,10 +557,12 @@ function App() {
                 {TEXT_OPTIONS.map((option) => <option key={option}>{option}</option>)}
               </select>
               <button
-                disabled={session?.state !== "CLARIFICATION_REQUIRED" || !session.active || busy}
+                disabled={!canSubmitText || busy}
                 onClick={submitText}
               >
-                提交澄清
+                {session?.runtime_mode === "LIVE" && session.state === "LISTENING"
+                  ? "使用固定文字继续"
+                  : "提交澄清"}
               </button>
             </div>
             <small>仅接受固定 Demo 选项；不进行自由文本模型推理。</small>
@@ -485,6 +614,14 @@ function App() {
               <div className="stage-content">
                 <div className="stage-title"><strong>系统响应 / 执行结果</strong><span>后端状态派生</span></div>
                 <p data-testid="system-response">{session ? STATE_COPY[session.state] ?? session.state : "请从上方启动一个场景。"}</p>
+                {session?.runtime_mode === "LIVE" && session.step3_output && (
+                  <div className="tts-control">
+                    <button className="secondary" disabled={busy} onClick={requestTTS}>
+                      请求 StepAudio TTS
+                    </button>
+                    <small>{ttsStatus ?? "文本已先显示；音频不可用时保持 TEXT_ONLY。"}</small>
+                  </div>
+                )}
               </div>
             </article>
           </div>
