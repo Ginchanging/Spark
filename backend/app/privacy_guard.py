@@ -32,6 +32,7 @@ PAYLOAD_ALLOWLIST = {
     (NetworkScope.INTERNET, NetworkDestination.WEATHER_API): WeatherPayload,
     (NetworkScope.INTERNET, NetworkDestination.PUBLIC_MUSIC_API): MusicPayload,
     (NetworkScope.LOCAL, NetworkDestination.LOCAL_MUSIC): MusicPayload,
+    (NetworkScope.LOCAL, NetworkDestination.AC_DEVICE): ACPayload,
     (NetworkScope.LAN, NetworkDestination.AC_DEVICE): ACPayload,
 }
 

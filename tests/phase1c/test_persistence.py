@@ -39,7 +39,7 @@ class SQLitePersistenceTests(unittest.TestCase):
         second = SQLitePersistence(self.database_path)
         second.initialize()
 
-        self.assertEqual(second.migration_versions(), [1])
+        self.assertEqual(second.migration_versions(), [1, 2])
         with closing(sqlite3.connect(self.database_path)) as connection:
             tables = {
                 row[0]
@@ -51,9 +51,16 @@ class SQLitePersistenceTests(unittest.TestCase):
                 "SELECT COUNT(*) FROM schema_migrations"
             ).fetchone()[0]
         self.assertEqual(
-            tables, {"schema_migrations", "memories", "actions", "audit_log"}
+            tables,
+            {
+                "schema_migrations",
+                "memories",
+                "actions",
+                "audit_log",
+                "weather_cache",
+            },
         )
-        self.assertEqual(migration_count, 1)
+        self.assertEqual(migration_count, 2)
 
     def test_confirmed_memory_survives_reopen_and_delete_survives_reopen(self) -> None:
         first = SQLitePersistence(self.database_path)

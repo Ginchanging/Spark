@@ -10,9 +10,12 @@ from typing import Annotated, Any, Literal
 
 from pydantic import Field, ValidationError
 
+from external_connector.weather import RealExternalConnector
+
 from backend.app.console_assets import ConsoleAssetResponse, ConsoleAssets
 from backend.app.adapters import AdapterError
 from backend.app.live import LiveCoordinator
+from backend.app.local_music import LocalMusicPlayer
 from backend.app.orchestrator import (
     InvalidOperation,
     MockScenario,
@@ -67,7 +70,9 @@ class DemoASGIApp:
         live: LiveCoordinator | None = None,
     ) -> None:
         self.orchestrator = orchestrator or Orchestrator(
-            persistence=SQLitePersistence()
+            persistence=SQLitePersistence(),
+            live_connector=RealExternalConnector(),
+            live_music=LocalMusicPlayer(),
         )
         self.console_assets = console_assets or ConsoleAssets()
         self.live = live or LiveCoordinator(self.orchestrator)

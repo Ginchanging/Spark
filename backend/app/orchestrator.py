@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -12,8 +13,10 @@ from uuid import uuid4
 
 from external_connector.contracts import ConnectorRejectedError
 from external_connector.mock import MockConnectorTransportError, MockExternalConnector
+from external_connector.weather import ExternalConnectorTransportError, RealExternalConnector
 
 from backend.app.audit import InMemoryAuditLog, PersistentAuditLog
+from backend.app.local_music import LocalMusicError, LocalMusicPlayer
 from backend.app.mocks import (
     ASRMockError,
     ActionMockError,
@@ -32,6 +35,7 @@ from backend.app.policy import (
     evaluate_clarification,
 )
 from backend.app.persistence import SQLitePersistence
+from backend.app.privacy_guard import PrivacyDecision, check_payload
 from backend.app.schemas.actions import (
     ACActionPayload,
     ACMode,
@@ -44,6 +48,8 @@ from backend.app.schemas.actions import (
     MusicActionPayload,
 )
 from backend.app.schemas.events import NetworkScope
+from backend.app.schemas.network import MusicPayload, NetworkDestination, validate_connector_route
+from backend.app.schemas.phase4 import WeatherSnapshot, WeatherSource
 from backend.app.schemas.persistence import (
     MemoryConfirmationRequest,
     MemoryRecord,
@@ -147,11 +153,13 @@ class Orchestrator:
         clock: Clock | None = None,
         audit_log: InMemoryAuditLog | None = None,
         connector: MockExternalConnector | None = None,
+        live_connector: RealExternalConnector | MockExternalConnector | None = None,
         vision: MockVision | None = None,
         asr: MockASR | None = None,
         step3: MockStep3 | None = None,
         memory: MockMemory | None = None,
         music: MockMusic | None = None,
+        live_music: LocalMusicPlayer | None = None,
         ac: MockAC | None = None,
         persistence: SQLitePersistence | None = None,
     ) -> None:
@@ -161,11 +169,13 @@ class Orchestrator:
             PersistentAuditLog(persistence) if persistence is not None else InMemoryAuditLog()
         )
         self.connector = connector or MockExternalConnector()
+        self.live_connector = live_connector or self.connector
         self.vision = vision or MockVision()
         self.asr = asr or MockASR()
         self.step3 = step3 or MockStep3()
         self.memory = memory or MockMemory()
         self.music = music or MockMusic()
+        self.live_music = live_music
         self.ac = ac or MockAC()
         self.sessions: dict[str, SessionState] = {}
         self._lock = RLock()
@@ -295,17 +305,35 @@ class Orchestrator:
                 {"source": perception_source, "degraded": bool(degraded_reasons)},
             )
 
-            raw_request = {
-                "request_id": f"request-{uuid4().hex}",
-                "source_agent": "weather-agent",
-                "destination": "WEATHER_API",
-                "network_scope": "INTERNET",
-                "payload": {"city_code": "310000"},
-                "created_at": self._now(),
-            }
-            try:
-                weather_response = self.connector.send(raw_request)
-                approved = self.connector.sent_requests[-1]
+            weather = self._load_live_weather(session)
+            self._transition(
+                session,
+                DemoState.CONTEXT_READY,
+                {
+                    "weather": weather,
+                    "mock": weather.get("source") in {"MOCK", "FIXED_DEMO"},
+                    "source": weather.get("source", "UNKNOWN"),
+                },
+            )
+            return self._transition(
+                session, DemoState.LISTENING, {"input": "STEPAUDIO_OR_TEXT_FALLBACK"}
+            )
+
+    def _load_live_weather(self, session: SessionState) -> dict[str, Any]:
+        now = self._now()
+        raw_request = {
+            "request_id": f"request-{uuid4().hex}",
+            "source_agent": "weather-agent",
+            "destination": "WEATHER_API",
+            "network_scope": "INTERNET",
+            "payload": {"city_code": "310000"},
+            "created_at": now,
+        }
+        try:
+            response = self.live_connector.send(raw_request)
+            approved = self.live_connector.sent_requests[-1]
+            body = response.body if isinstance(response.body, dict) else {}
+            if body.get("mock") is True:
                 self.audit_log.record(
                     session_id=session.session_id,
                     event_type="INTERNET_MOCK_REQUEST",
@@ -318,20 +346,89 @@ class Orchestrator:
                     status="SUCCEEDED",
                     network_scope=NetworkScope.INTERNET,
                     source_agent="external-connector",
-                    latency_ms=weather_response.latency_ms,
+                    latency_ms=response.latency_ms,
                 )
-                weather = weather_response.body if isinstance(weather_response.body, dict) else {}
-            except (ConnectorRejectedError, MockConnectorTransportError):
-                weather = {"condition": "fixed Demo weather", "source": "MOCK_FALLBACK"}
-                session.degraded_reasons.append("WEATHER_MOCK_FALLBACK")
-            self._transition(
-                session,
-                DemoState.CONTEXT_READY,
-                {"weather": weather, "mock": True, "source": "PHASE1B_CONNECTOR"},
+                return {**body, "source": "MOCK"}
+
+            snapshot = WeatherSnapshot.model_validate_json(
+                json.dumps(body, ensure_ascii=False, separators=(",", ":"))
             )
-            return self._transition(
-                session, DemoState.LISTENING, {"input": "STEPAUDIO_OR_TEXT_FALLBACK"}
+            if snapshot.source is not WeatherSource.REAL_API:
+                raise ExternalConnectorTransportError("real weather source was not REAL_API")
+            if self.persistence is not None:
+                self.persistence.save_weather_cache(snapshot)
+            self.audit_log.record(
+                session_id=session.session_id,
+                event_type="INTERNET_REQUEST",
+                payload={
+                    "destination": approved.destination.value,
+                    "outbound_payload": approved.payload,
+                    "via_external_connector": True,
+                    "privacy_result": PrivacyDecision.ALLOWED.value,
+                    "weather_source": snapshot.source.value,
+                },
+                status="SUCCEEDED",
+                network_scope=NetworkScope.INTERNET,
+                source_agent="external-connector",
+                latency_ms=response.latency_ms,
             )
+            return snapshot.model_dump(mode="json")
+        except ConnectorRejectedError:
+            record = self.live_connector.audit_sink.records[-1]
+            self.audit_log.record(
+                session_id=session.session_id,
+                event_type="INTERNET_REQUEST_REJECTED",
+                payload={
+                    "destination": "WEATHER_API",
+                    "request_sent": False,
+                    "privacy_result": record.privacy_result,
+                    "violation_paths": list(record.violation_paths),
+                },
+                status="REJECTED",
+                network_scope=NetworkScope.INTERNET,
+                source_agent="privacy-guard",
+            )
+            session.degraded_reasons.append("WEATHER_PRIVACY_REJECTED")
+        except (ExternalConnectorTransportError, MockConnectorTransportError, ValueError):
+            approved = (
+                self.live_connector.sent_requests[-1]
+                if self.live_connector.sent_requests
+                else None
+            )
+            self.audit_log.record(
+                session_id=session.session_id,
+                event_type="INTERNET_REQUEST",
+                payload={
+                    "destination": "WEATHER_API",
+                    "outbound_payload": (
+                        approved.payload if approved is not None else {"city_code": "310000"}
+                    ),
+                    "via_external_connector": True,
+                    "privacy_result": PrivacyDecision.ALLOWED.value,
+                    "weather_source": "UNAVAILABLE",
+                },
+                status="FAILED",
+                network_scope=NetworkScope.INTERNET,
+                source_agent="external-connector",
+            )
+            session.degraded_reasons.append("WEATHER_API_FAILED")
+
+        if self.persistence is not None:
+            cached = self.persistence.get_weather_cache("310000")
+            if cached is not None:
+                if "WEATHER_CACHE_FALLBACK" not in session.degraded_reasons:
+                    session.degraded_reasons.append("WEATHER_CACHE_FALLBACK")
+                return cached.model_dump(mode="json")
+        if "WEATHER_FIXED_DEMO_FALLBACK" not in session.degraded_reasons:
+            session.degraded_reasons.append("WEATHER_FIXED_DEMO_FALLBACK")
+        return WeatherSnapshot(
+            city_code="310000",
+            temperature_c=22.0,
+            condition="clear",
+            source=WeatherSource.FIXED_DEMO,
+            fetched_at=now,
+            provider="FIXED_DEMO",
+        ).model_dump(mode="json")
 
     def mark_live_asr_fallback(self, session_id: str, reason: str) -> SessionState:
         with self._lock:
@@ -514,27 +611,74 @@ class Orchestrator:
                     action_id=proposal.action_id,
                 )
                 self._persist_running(session, proposal.action_id)
-                self.music.fail_next = simulate_failure
+                use_local_player = (
+                    session.runtime_mode == "LIVE" and self.live_music is not None
+                )
                 try:
-                    result = self.music.execute(proposal, now)
+                    if use_local_player:
+                        command = MusicPayload(
+                            action="play", track_id=proposal.payload.track_id
+                        )
+                        privacy = check_payload(
+                            NetworkScope.LOCAL,
+                            NetworkDestination.LOCAL_MUSIC,
+                            command.model_dump(mode="json"),
+                        )
+                        if privacy.decision is not PrivacyDecision.ALLOWED:
+                            raise LocalMusicError("local music payload was rejected")
+                        validate_connector_route(NetworkScope.LOCAL, False)
+                        self.audit_log.record(
+                            session_id=session.session_id,
+                            event_type="LOCAL_ACTION_REQUEST",
+                            payload={
+                                "destination": NetworkDestination.LOCAL_MUSIC.value,
+                                "outbound_payload": privacy.allowed_payload or {},
+                                "via_external_connector": False,
+                                "privacy_result": privacy.decision.value,
+                            },
+                            status="DISPATCHED",
+                            action_id=proposal.action_id,
+                            network_scope=NetworkScope.LOCAL,
+                            source_agent="local-music-adapter",
+                        )
+                        if simulate_failure:
+                            raise LocalMusicError("synthetic local playback failure")
+                        result = self.live_music.execute(proposal, candidate, now)
+                    else:
+                        self.music.fail_next = simulate_failure
+                        result = self.music.execute(proposal, now)
                 except ActionMockError:
-                    result = self._failed_mock_result(proposal, now)
+                    result = self._failed_action_result(
+                        proposal,
+                        now,
+                        mock=not use_local_player,
+                        code=(
+                            "LOCAL_PLAYBACK_FAILED"
+                            if use_local_player
+                            else "MOCK_EXECUTION_FAILED"
+                        ),
+                    )
                     session.results[proposal.action_id] = result
                     self._persist_result(session, result)
                     self._transition(
                         session,
                         DemoState.ACTION_FAILED,
-                        {"mock": True, "physical_action_performed": False},
+                        result.result,
                         action_id=proposal.action_id,
                     )
                     return self._continue_after_terminal_action(session, proposal.action_type)
                 session.results[proposal.action_id] = result
                 self._persist_result(session, result)
-                self._record_mock_result(session, result, NetworkScope.LOCAL)
+                if use_local_player:
+                    self._record_action_result(
+                        session, result, NetworkScope.LOCAL, "local-music-player"
+                    )
+                else:
+                    self._record_mock_result(session, result, NetworkScope.LOCAL)
                 self._transition(
                     session,
                     DemoState.MUSIC_EXECUTED,
-                    {"mock": True, "physical_action_performed": False},
+                    result.result,
                     action_id=proposal.action_id,
                 )
                 return self._transition(
@@ -571,7 +715,7 @@ class Orchestrator:
             self._transition(
                 session,
                 DemoState.AC_EXECUTED,
-                {"mock": True, "physical_action_performed": False},
+                result.result,
                 action_id=proposal.action_id,
             )
             return self._transition(session, DemoState.COMPLETED, {"mock": True})
@@ -588,6 +732,29 @@ class Orchestrator:
             len(self.audit_log.list_events(session_id)),
             persistent=self.persistence is not None,
         )
+
+    def phase4_health(self) -> list[dict[str, object]]:
+        weather_real = isinstance(self.live_connector, RealExternalConnector)
+        weather = {
+            "component": "WEATHER_EGRESS",
+            "available": weather_real,
+            "status": "CONFIGURED_NOT_CALLED" if weather_real else "MOCK_ONLY",
+            "latency_ms": 0,
+        }
+        if self.live_music is None:
+            music = {
+                "component": "LOCAL_MUSIC",
+                "available": False,
+                "status": "MOCK_ONLY",
+                "latency_ms": 0,
+            }
+        else:
+            music = self.live_music.health()
+        return [weather, music]
+
+    def close(self) -> None:
+        if self.live_music is not None:
+            self.live_music.close()
 
     def initialize_persistence(self) -> None:
         if self.persistence is None or self._persistence_ready:
@@ -764,6 +931,24 @@ class Orchestrator:
             latency_ms=0,
         )
 
+    def _record_action_result(
+        self,
+        session: SessionState,
+        result: ActionResult,
+        network_scope: NetworkScope,
+        source_agent: str,
+    ) -> None:
+        self.audit_log.record(
+            session_id=session.session_id,
+            event_type="ACTION_RESULT",
+            payload=result.result,
+            status=result.execution_status.value,
+            action_id=result.action_id,
+            network_scope=network_scope,
+            source_agent=source_agent,
+            latency_ms=0,
+        )
+
     def _persist_authorization(
         self,
         session: SessionState,
@@ -805,8 +990,10 @@ class Orchestrator:
             event_type="ACTION_EXECUTION_UPDATED",
             payload={
                 "execution_status": result.execution_status.value,
-                "mock": True,
-                "physical_action_performed": False,
+                "mock": result.result.get("mock", False),
+                "physical_action_performed": result.result.get(
+                    "physical_action_performed", False
+                ),
             },
             status=result.execution_status.value,
             action_id=result.action_id,
@@ -815,13 +1002,25 @@ class Orchestrator:
 
     @staticmethod
     def _failed_mock_result(proposal: ActionProposal, now: datetime) -> ActionResult:
+        return Orchestrator._failed_action_result(
+            proposal, now, mock=True, code="MOCK_EXECUTION_FAILED"
+        )
+
+    @staticmethod
+    def _failed_action_result(
+        proposal: ActionProposal,
+        now: datetime,
+        *,
+        mock: bool,
+        code: str,
+    ) -> ActionResult:
         return ActionResult(
             action_id=proposal.action_id,
             action_type=proposal.action_type,
             execution_status=ExecutionStatus.FAILED,
             result={
-                "code": "MOCK_EXECUTION_FAILED",
-                "mock": True,
+                "code": code,
+                "mock": mock,
                 "physical_action_performed": False,
             },
             completed_at=now,

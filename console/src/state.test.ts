@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { actionButtonsEnabled, initialState, mergeEvents, reducer } from "./state";
+import {
+  actionButtonsEnabled,
+  initialState,
+  latestEventOfTypes,
+  mergeEvents,
+  reducer,
+} from "./state";
 import type { AuditEvent, SessionSnapshot } from "./types";
 
 function event(id: string, timestamp: string): AuditEvent {
@@ -47,5 +53,12 @@ describe("console state", () => {
     expect(actionButtonsEnabled(session, "music")).toBe(true);
     expect(actionButtonsEnabled(session, "ac")).toBe(false);
     expect(actionButtonsEnabled({ ...session, active: false }, "music")).toBe(false);
+  });
+
+  it("selects the newest real or Mock internet audit event", () => {
+    const mock = { ...event("event-mock", "2026-07-20T10:00:00Z"), event_type: "INTERNET_MOCK_REQUEST" };
+    const real = { ...event("event-real", "2026-07-20T10:00:01Z"), event_type: "INTERNET_REQUEST" };
+    const state = { ...initialState, events: [mock, real] };
+    expect(latestEventOfTypes(state, ["INTERNET_REQUEST", "INTERNET_MOCK_REQUEST"])).toBe(real);
   });
 });

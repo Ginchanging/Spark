@@ -143,6 +143,7 @@ class MockAC:
             result={
                 "mock": True,
                 "physical_action_performed": False,
+                "message": "模拟执行成功",
                 "device_id": proposal.payload.device_id,
                 "mode": proposal.payload.mode.value,
                 "target_temperature": proposal.payload.target_temperature,

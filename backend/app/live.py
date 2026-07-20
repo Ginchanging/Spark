@@ -59,6 +59,7 @@ class LiveCoordinator:
                 self.vision.health().as_dict(),
                 self.audio.health().as_dict(),
                 self.step3.health().as_dict(),
+                *self.orchestrator.phase4_health(),
             ],
             "raw_media_persisted": False,
         }
@@ -173,6 +174,7 @@ class LiveCoordinator:
 
     def close(self) -> None:
         self.vision.close()
+        self.orchestrator.close()
 
     def _run_asr(self, session: SessionState, observation: VisionObservation) -> None:
         started = time.monotonic()

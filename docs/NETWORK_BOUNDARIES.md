@@ -38,10 +38,10 @@ No inspected companion container published a Docker host port. StepAudio and Ste
 | StepAudio via `stepaudio:8010` | LOCAL | Direct on `companion-private`; never via egress connector | Health verified |
 | Step3-VL via `step3-vl:8000` | LOCAL | Direct on `companion-private`; never via egress connector | Health verified |
 | Local memory service / future SQLite | LOCAL | Direct host/internal service call | Existing service discovered; behavior unverified |
-| Local music player | LOCAL | Direct local execution after independent authorization | Player binary present; asset absent |
-| AC Mock | LOCAL | Direct Demo-owned service call | Not present in Phase 0 |
+| Local music player | LOCAL | Direct `miniaudio` execution after independent authorization | Phase 4 adapter and allowlisted FLAC asset present |
+| AC Mock | LOCAL | Direct Demo-owned function call; reports `模拟执行成功` and no physical action | Implemented in Phase 4 |
 | Future physical AC or Home Assistant | LAN | Direct LAN adapter; never via egress connector | Not present and not tested |
-| Weather or other public API | INTERNET | Privacy Guard -> `external-connector` -> allowlisted API | No public API request executed |
+| Weather API | INTERNET | Privacy Guard -> `external-connector` -> allowlisted Open-Meteo endpoint | Phase 4 real transport; cache/fixed fallback is explicitly labeled |
 | Future public music API | INTERNET | Privacy Guard -> `external-connector` -> allowlisted API | Not present and not tested |
 
 ## Existing connector observation

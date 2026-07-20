@@ -6,6 +6,7 @@ import {
   actionButtonsEnabled,
   initialState,
   latestEvent,
+  latestEventOfTypes,
   reducer,
   transitionTo,
 } from "./state";
@@ -39,12 +40,12 @@ const STATE_COPY: Record<string, string> = {
   MEMORY_RETRIEVED: "已读取确认记忆",
   ACTION_PROPOSED: "已创建两个独立 Action",
   WAITING_MUSIC_AUTHORIZATION: "等待音乐 Action 授权",
-  MUSIC_AUTHORIZED: "音乐已授权，进入 Mock 执行",
-  MUSIC_EXECUTED: "音乐 Mock 已完成，未发生物理动作",
+  MUSIC_AUTHORIZED: "音乐已授权，正在调用 LOCAL 播放器",
+  MUSIC_EXECUTED: "音乐执行完成，结果来源见 Action 卡片",
   WAITING_AC_AUTHORIZATION: "等待空调 Action 独立授权",
   AC_AUTHORIZED: "空调已授权，进入 Mock 执行",
   AC_EXECUTED: "空调 Mock 已完成，未发生物理动作",
-  COMPLETED: "本轮纯 Mock 演示完成",
+  COMPLETED: "本轮 Demo 已完成；空调仍为 Mock",
   MODEL_TIMEOUT: "Step3 Mock 超时，流程已安全停止",
   API_FAILED: "天气 connector Mock 失败，流程已安全停止",
   CAMERA_FAILED: "Vision Mock 失败，未检测到人物",
@@ -52,7 +53,7 @@ const STATE_COPY: Record<string, string> = {
   PRIVACY_REJECTED: "Privacy Guard 已拒绝违规 Payload",
   ACTION_REJECTED: "用户拒绝当前 Action",
   ACTION_EXPIRED: "Action 授权已过期",
-  ACTION_FAILED: "Action Mock 执行失败",
+  ACTION_FAILED: "Action 执行失败，未伪造成功",
 };
 
 const LABELS: Record<string, string> = {
@@ -123,6 +124,14 @@ function ActionCard({
   const result = proposal ? session?.results[proposal.action_id] : undefined;
   const authorizationStatus = persisted?.authorization_status ?? authorization?.authorization_status;
   const executionStatus = persisted?.execution_status ?? result?.execution_status ?? "NOT_STARTED";
+  const resultData = persisted?.result ?? result?.result;
+  const isMusic = proposal?.action_type === "PLAY_MUSIC";
+  const resultTitle = isMusic && resultData?.mock === false
+    ? "LOCAL 播放结果"
+    : "Mock 执行结果";
+  const resultDetail = isMusic && resultData?.playback_started === true
+    ? "音频设备已开始播放"
+    : String(resultData?.message ?? "physical_action_performed = false");
   return (
     <article className="action-card">
       <div className="card-heading">
@@ -148,10 +157,10 @@ function ActionCard({
               拒绝
             </button>
           </div>
-          {(persisted?.result ?? result?.result) && (
+          {resultData && (
             <div className="mock-result">
-              <strong>Mock 执行结果</strong>
-              <span>physical_action_performed = false</span>
+              <strong>{resultTitle}</strong>
+              <span>{resultDetail}</span>
             </div>
           )}
         </>
@@ -380,12 +389,20 @@ function App() {
   const weather = asRecord(asRecord(asRecord(weatherTransition?.payload).details).weather);
   const policyEvent = latestEvent(state, "POLICY_CLARIFICATION_DECISION");
   const policy = asRecord(policyEvent?.payload);
-  const outboundEvent = latestEvent(state, "INTERNET_MOCK_REQUEST");
+  const outboundEvent = latestEventOfTypes(state, [
+    "INTERNET_REQUEST",
+    "INTERNET_MOCK_REQUEST",
+  ]);
   const outbound = asRecord(asRecord(outboundEvent?.payload).outbound_payload);
+  const rejectedInternetEvent = latestEvent(state, "INTERNET_REQUEST_REJECTED");
+  const localActionEvent = latestEvent(state, "LOCAL_ACTION_REQUEST");
+  const localOutbound = asRecord(asRecord(localActionEvent?.payload).outbound_payload);
   const privacyTransition = transitionTo(state, "PRIVACY_REJECTED");
   const privacyDetails = asRecord(asRecord(privacyTransition?.payload).details);
-  const violationPaths = Array.isArray(privacyDetails.violation_paths)
-    ? privacyDetails.violation_paths.map(String)
+  const rejectedDetails = asRecord(rejectedInternetEvent?.payload);
+  const rawViolationPaths = privacyDetails.violation_paths ?? rejectedDetails.violation_paths;
+  const violationPaths = Array.isArray(rawViolationPaths)
+    ? rawViolationPaths.map(String)
     : [];
   const musicPersistent = session?.music_action
     ? state.actions[session.music_action.action_id]
@@ -426,7 +443,7 @@ function App() {
         <div className="header-status">
           <span className="pure-mock">
             {session?.runtime_mode === "LIVE"
-              ? "LIVE ADAPTER · ACTIONS STILL MOCK"
+              ? "LIVE WEATHER + LOCAL MUSIC · AC MOCK"
               : "PURE MOCK · 无物理动作"}
           </span>
           <span className={`connection connection-${state.connection}`}>
@@ -631,8 +648,15 @@ function App() {
           <section className="panel compact-panel">
             <div className="panel-title"><div><span className="eyebrow">03 · CONTEXT</span><h2>环境与记忆</h2></div></div>
             <div className="weather-card">
-              <span className="weather-icon">24°</span>
-              <div><strong>{String(weather.condition ?? "Mock weather")}</strong><small>城市码 310000 · connector</small></div>
+              <span className="weather-icon">
+                {weather.temperature_c === undefined ? "—" : `${Number(weather.temperature_c).toFixed(1)}°`}
+              </span>
+              <div>
+                <strong>{String(weather.condition ?? "等待天气")}</strong>
+                <small>城市码 {String(weather.city_code ?? "310000")} · 来源 {String(weather.source ?? "WAITING")}</small>
+                {Boolean(weather.fetched_at) && <small>{String(weather.fetched_at)}</small>}
+                {weather.provider === "OPEN_METEO" && <small>Weather data by Open-Meteo.com</small>}
+              </div>
               <ScopeBadge scope={outboundEvent?.network_scope ?? "INTERNET"} />
             </div>
             <div className="memory-header">
@@ -672,7 +696,7 @@ function App() {
 
           <section className="panel compact-panel privacy-panel">
             <div className="card-heading">
-              <div><span className="eyebrow">PRIVACY GUARD</span><h3>{violationPaths.length ? "REJECTED" : outboundEvent ? "PASSED" : "WAITING"}</h3></div>
+              <div><span className="eyebrow">PRIVACY GUARD</span><h3>{violationPaths.length || rejectedInternetEvent ? "REJECTED" : outboundEvent ? "PASSED" : "WAITING"}</h3></div>
               <ScopeBadge scope={outboundEvent?.network_scope ?? "LOCAL"} />
             </div>
             {violationPaths.length > 0 && (
@@ -682,7 +706,16 @@ function App() {
             <pre className="outbound-json" data-testid="outbound-json">
               {outboundEvent ? pretty(outbound) : "// 请求未发送或尚未产生"}
             </pre>
-            <small>{outboundEvent ? "via external-connector = true" : violationPaths.length ? "Privacy Guard 在 send boundary 前阻断" : "等待网络事件"}</small>
+            <small>{outboundEvent ? "via external-connector = true" : violationPaths.length || rejectedInternetEvent ? "Privacy Guard 在 send boundary 前阻断" : "等待网络事件"}</small>
+            <span className="section-label">LOCAL 播放器实际 Payload</span>
+            <pre className="outbound-json" data-testid="local-outbound-json">
+              {localActionEvent ? pretty(localOutbound) : "// 尚未调用 LOCAL 播放器"}
+            </pre>
+            <div className="network-boundaries" data-testid="network-boundaries">
+              <div><ScopeBadge scope="LOCAL" /><span>本地音乐 / AC Mock</span><strong>{localActionEvent ? "OBSERVED" : "READY"}</strong></div>
+              <div><ScopeBadge scope="LAN" /><span>未来实体空调接口</span><strong>NOT INVOKED</strong></div>
+              <div><ScopeBadge scope="INTERNET" /><span>天气 external-connector</span><strong>{outboundEvent ? outboundEvent.status : "WAITING"}</strong></div>
+            </div>
           </section>
         </aside>
       </section>
@@ -711,9 +744,9 @@ function App() {
       </section>
 
       <footer>
-        <span>PHASE 2 · LOCAL DEMO SURFACE</span>
-        <span>Step3 提议 ≠ Policy 决策 ≠ 用户授权 ≠ Mock 执行</span>
-        <span data-testid="completion">{session?.state === "COMPLETED" ? "5/5 验收候选：COMPLETED" : "NO PHYSICAL DEVICE CONTROL"}</span>
+        <span>PHASE 4 · WEATHER / LOCAL MUSIC / AC MOCK</span>
+        <span>Step3 提议 ≠ Policy 决策 ≠ 用户授权 ≠ 执行</span>
+        <span data-testid="completion">{session?.state === "COMPLETED" ? "本轮 COMPLETED · AC 模拟执行成功" : "AC PHYSICAL CONTROL = FALSE"}</span>
       </footer>
     </main>
   );

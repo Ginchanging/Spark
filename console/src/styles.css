@@ -139,6 +139,9 @@ small { color: #698689; font-size: 10px; }.clarification-control small { display
 .mini-json, .outbound-json { margin: 8px 0; max-height: 150px; overflow: auto; padding: 9px; color: #9ed8d3; border: 1px solid #1d373a; background: #071315; font-size: 10px; white-space: pre-wrap; word-break: break-word; }
 .button-pair { display: grid; grid-template-columns: 1fr auto; gap: 7px; }.mock-result { display: flex; justify-content: space-between; margin-top: 9px; padding: 8px; color: #77d8a7; background: #10261f; font-size: 10px; border: 1px solid #28513f; }
 .privacy-panel h3 { color: #6fe0aa; }.violation-list { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 10px; }.violation-list code { color: #ff9b91; background: #301a18; border: 1px solid #623732; padding: 4px 6px; font-size: 9px; }
+.network-boundaries { display: grid; gap: 5px; margin-top: 10px; }
+.network-boundaries > div { display: grid; grid-template-columns: 72px 1fr auto; align-items: center; gap: 7px; padding: 6px; border: 1px solid #20383c; background: #0a1719; font-size: 9px; }
+.network-boundaries strong { color: #83a3a5; font-family: Consolas, monospace; }
 
 .timeline-panel { margin-top: 12px; }
 .event-count { color: #6c8c8f; font: 10px Consolas, monospace; }

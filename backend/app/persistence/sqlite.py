@@ -28,10 +28,11 @@ from backend.app.schemas.persistence import (
     PersistedAction,
     PersistedAuditRecord,
 )
+from backend.app.schemas.phase4 import WeatherSnapshot, WeatherSource
 
 
 DEFAULT_DATABASE_PATH = Path("data/demo.sqlite3")
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 class ActionNotFound(KeyError):
@@ -87,6 +88,18 @@ CREATE TABLE IF NOT EXISTS audit_log (
 CREATE INDEX IF NOT EXISTS idx_audit_session_id ON audit_log(session_id);
 """
 
+_MIGRATION_2 = """
+CREATE TABLE IF NOT EXISTS weather_cache (
+    city_code TEXT PRIMARY KEY CHECK (city_code = '310000'),
+    temperature_c REAL NOT NULL CHECK (temperature_c >= -80 AND temperature_c <= 80),
+    condition TEXT NOT NULL CHECK (length(condition) BETWEEN 1 AND 32),
+    provider TEXT NOT NULL CHECK (provider = 'OPEN_METEO'),
+    fetched_at TEXT NOT NULL
+);
+"""
+
+_MIGRATIONS = {1: _MIGRATION_1, 2: _MIGRATION_2}
+
 
 def canonical_payload_digest(payload: dict[str, object]) -> str:
     encoded = json.dumps(
@@ -123,13 +136,25 @@ class SQLitePersistence:
                 return
             self.path.parent.mkdir(parents=True, exist_ok=True)
             with closing(self._raw_connection()) as connection:
-                connection.execute("BEGIN IMMEDIATE")
                 try:
-                    connection.executescript(_MIGRATION_1)
                     connection.execute(
-                        "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, ?)",
-                        (SCHEMA_VERSION, datetime.now(timezone.utc).isoformat()),
+                        "CREATE TABLE IF NOT EXISTS schema_migrations ("
+                        "version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)"
                     )
+                    applied = {
+                        row[0]
+                        for row in connection.execute(
+                            "SELECT version FROM schema_migrations"
+                        )
+                    }
+                    for version, script in _MIGRATIONS.items():
+                        if version in applied:
+                            continue
+                        connection.executescript(script)
+                        connection.execute(
+                            "INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)",
+                            (version, datetime.now(timezone.utc).isoformat()),
+                        )
                     connection.commit()
                 except Exception:
                     connection.rollback()
@@ -326,6 +351,46 @@ class SQLitePersistence:
                     (session_id,),
                 ).fetchall()
         return [self._audit_from_row(row) for row in rows]
+
+    def save_weather_cache(self, snapshot: WeatherSnapshot) -> None:
+        if snapshot.source is not WeatherSource.REAL_API or snapshot.provider != "OPEN_METEO":
+            raise ValueError("only normalized real weather can populate the cache")
+        with self._connection() as connection:
+            connection.execute(
+                """
+                INSERT INTO weather_cache(
+                    city_code, temperature_c, condition, provider, fetched_at
+                ) VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(city_code) DO UPDATE SET
+                    temperature_c = excluded.temperature_c,
+                    condition = excluded.condition,
+                    provider = excluded.provider,
+                    fetched_at = excluded.fetched_at
+                """,
+                (
+                    snapshot.city_code,
+                    snapshot.temperature_c,
+                    snapshot.condition,
+                    snapshot.provider,
+                    _timestamp(snapshot.fetched_at),
+                ),
+            )
+
+    def get_weather_cache(self, city_code: str) -> WeatherSnapshot | None:
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT * FROM weather_cache WHERE city_code = ?", (city_code,)
+            ).fetchone()
+        if row is None:
+            return None
+        return WeatherSnapshot(
+            city_code=row["city_code"],
+            temperature_c=row["temperature_c"],
+            condition=row["condition"],
+            source=WeatherSource.CACHE,
+            fetched_at=_parse_timestamp(row["fetched_at"]),
+            provider=row["provider"],
+        )
 
     def recover_actions(self, now: datetime) -> tuple[int, int]:
         """Coordinate unsafe restart states without invoking any executor."""

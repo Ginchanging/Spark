@@ -67,6 +67,14 @@ export function latestEvent(state: DashboardState, eventType: string): AuditEven
   return [...state.events].reverse().find((event) => event.event_type === eventType);
 }
 
+export function latestEventOfTypes(
+  state: DashboardState,
+  eventTypes: readonly string[],
+): AuditEvent | undefined {
+  const allowed = new Set(eventTypes);
+  return [...state.events].reverse().find((event) => allowed.has(event.event_type));
+}
+
 export function transitionTo(
   state: DashboardState,
   targetState: string,

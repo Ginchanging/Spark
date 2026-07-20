@@ -6,3 +6,4 @@
 /console/coverage/
 /console/*.tsbuildinfo
 /data/demo_inputs/*
+__pycache__/

@@ -15,6 +15,11 @@ from .mock import (
     MockExternalConnector,
     MockWeatherService,
 )
+from .weather import (
+    ExternalConnectorTransportError,
+    RealExternalConnector,
+    UrllibWeatherTransport,
+)
 
 __all__ = [
     "ApprovedExternalRequest",
@@ -28,4 +33,7 @@ __all__ = [
     "MockExternalConnector",
     "MockWeatherService",
     "validate_response_size",
+    "ExternalConnectorTransportError",
+    "RealExternalConnector",
+    "UrllibWeatherTransport",
 ]
