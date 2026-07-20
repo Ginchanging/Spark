@@ -1,6 +1,34 @@
 export type NetworkScope = "LOCAL" | "LAN" | "INTERNET";
 export type ConnectionState = "idle" | "connecting" | "live" | "offline";
 
+export type TextStateLabel =
+  | "PHYSICAL_FATIGUE"
+  | "EMOTIONAL_LOW"
+  | "HAPPY"
+  | "STRESSED"
+  | "ANXIOUS"
+  | "LONELY"
+  | "ANGRY"
+  | "CALM"
+  | "OTHER";
+
+export interface TextStateResult {
+  label: TextStateLabel;
+  display_name: string;
+  confidence: number;
+  evidence: string[];
+}
+
+export interface TextAnalysisResponse {
+  analysis_id: string;
+  experimental: true;
+  model_source: "STEP3";
+  confidence_kind: "MODEL_SELF_REPORTED_UNCALIBRATED";
+  primary_state: TextStateResult;
+  candidates: TextStateResult[];
+  latency_ms: number;
+}
+
 export interface StateHypothesis {
   label: string;
   confidence: number;
@@ -58,22 +86,30 @@ export interface SessionSnapshot {
   storage: string;
   active: boolean;
   person_present: boolean;
-  perception_source: "MOCK" | "CAMERA" | "VIDEO" | "STATIC_SYNTHETIC";
+  perception_source: "MOCK" | "CAMERA" | "VIDEO" | "STATIC_SYNTHETIC" | "TEXT_ONLY";
   interaction_source:
     | "NONE"
     | "MOCK_ASR"
     | "TEXT"
     | "STEPAUDIO_ASR"
     | "TEXT_FALLBACK_PENDING"
-    | "TEXT_FALLBACK";
+    | "TEXT_FALLBACK"
+    | "TEXT_ANALYSIS";
   last_text_input: string | null;
-  runtime_mode: "MOCK" | "LIVE";
+  runtime_mode: "MOCK" | "LIVE" | "TEXT_ANALYSIS";
   model_source: "MOCK_STEP3" | "NOT_CALLED" | "STEP3" | "RULE_FALLBACK";
   degraded_reasons: string[];
   component_health: Record<
     string,
     { available: boolean; status: string; latency_ms: number }
   >;
+  text_analysis: {
+    state_hypotheses: Array<{
+      label: TextStateLabel;
+      confidence: number;
+      evidence: string[];
+    }>;
+  } | null;
 }
 
 export interface LiveHealth {

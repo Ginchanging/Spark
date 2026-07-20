@@ -5,15 +5,18 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import time
+from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from typing import Annotated, Any, Literal
+from uuid import uuid4
 
 from pydantic import Field, ValidationError
 
 from external_connector.weather import RealExternalConnector
 
 from backend.app.console_assets import ConsoleAssetResponse, ConsoleAssets
-from backend.app.adapters import AdapterError
+from backend.app.adapters import AdapterError, Phase3Settings, Step3Adapter
 from backend.app.live import LiveCoordinator
 from backend.app.local_music import LocalMusicPlayer
 from backend.app.orchestrator import (
@@ -25,6 +28,11 @@ from backend.app.orchestrator import (
 from backend.app.persistence import ActionNotFound, SQLitePersistence
 from backend.app.schemas.base import StrictModel
 from backend.app.schemas.persistence import MemoryConfirmationRequest
+from backend.app.schemas.analysis import (
+    TextAnalysisRequest,
+    TextStateModelOutput,
+    build_text_analysis_response,
+)
 from backend.app.schemas.step3 import StateLabel
 
 
@@ -68,6 +76,7 @@ class DemoASGIApp:
         orchestrator: Orchestrator | None = None,
         console_assets: ConsoleAssets | None = None,
         live: LiveCoordinator | None = None,
+        text_analyzer: Step3Adapter | None = None,
     ) -> None:
         self.orchestrator = orchestrator or Orchestrator(
             persistence=SQLitePersistence(),
@@ -76,6 +85,12 @@ class DemoASGIApp:
         )
         self.console_assets = console_assets or ConsoleAssets()
         self.live = live or LiveCoordinator(self.orchestrator)
+        self.text_analyzer = text_analyzer or Step3Adapter(
+            Phase3Settings.from_environment().step3_url
+        )
+        self._analysis_results: OrderedDict[
+            str, tuple[float, TextStateModelOutput]
+        ] = OrderedDict()
 
     async def __call__(
         self,
@@ -115,6 +130,29 @@ class DemoASGIApp:
 
             if method == "GET" and path == "/v1/live/health":
                 await _json_response(send, 200, self.live.health())
+                return
+
+            if method == "POST" and path == "/v1/analysis/text":
+                request = TextAnalysisRequest.model_validate(await _read_json(receive))
+                output, latency_ms = self.text_analyzer.analyze_text_state(request.text)
+                analysis_id = self._store_analysis_result(output)
+                result = build_text_analysis_response(analysis_id, output, latency_ms)
+                await _json_response(send, 200, result.model_dump(mode="json"))
+                return
+
+            analysis_session_match = re.fullmatch(
+                r"/v1/analysis/text/(analysis-[A-Za-z0-9]+)/sessions", path
+            )
+            if method == "POST" and analysis_session_match:
+                ResetSessionRequest.model_validate(await _read_json(receive))
+                output = self._consume_analysis_result(analysis_session_match.group(1))
+                if output is None:
+                    await _json_response(send, 404, {"error": "ANALYSIS_NOT_FOUND"})
+                    return
+                session = self.orchestrator.start_text_analysis_session(output)
+                await _json_response(
+                    send, 201, self.orchestrator.snapshot(session.session_id)
+                )
                 return
 
             if method == "POST" and path == "/v1/live/perception/poll":
@@ -334,6 +372,32 @@ class DemoASGIApp:
             await _json_response(send, 409, {"error": "INVALID_OPERATION", "detail": str(error)})
         except AdapterError as error:
             await _json_response(send, 503, {"error": error.code})
+
+    def _store_analysis_result(self, output: TextStateModelOutput) -> str:
+        now = time.monotonic()
+        self._discard_expired_analysis_results(now)
+        while len(self._analysis_results) >= 32:
+            self._analysis_results.popitem(last=False)
+        analysis_id = f"analysis-{uuid4().hex}"
+        self._analysis_results[analysis_id] = (now + 300.0, output)
+        return analysis_id
+
+    def _consume_analysis_result(
+        self, analysis_id: str
+    ) -> TextStateModelOutput | None:
+        now = time.monotonic()
+        self._discard_expired_analysis_results(now)
+        stored = self._analysis_results.pop(analysis_id, None)
+        return stored[1] if stored is not None else None
+
+    def _discard_expired_analysis_results(self, now: float) -> None:
+        expired = [
+            analysis_id
+            for analysis_id, (expires_at, _) in self._analysis_results.items()
+            if expires_at <= now
+        ]
+        for analysis_id in expired:
+            self._analysis_results.pop(analysis_id, None)
 
     async def _handle_websocket(
         self, scope: dict[str, Any], receive: ASGIReceive, send: ASGISend

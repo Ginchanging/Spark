@@ -47,6 +47,7 @@ from backend.app.schemas.actions import (
     ExecutionStatus,
     MusicActionPayload,
 )
+from backend.app.schemas.analysis import TextStateModelOutput
 from backend.app.schemas.events import NetworkScope
 from backend.app.schemas.network import MusicPayload, NetworkDestination, validate_connector_route
 from backend.app.schemas.phase4 import WeatherSnapshot, WeatherSource
@@ -106,6 +107,7 @@ class SessionState:
     model_source: str = "MOCK_STEP3"
     degraded_reasons: list[str] = field(default_factory=list)
     component_health: dict[str, dict[str, Any]] = field(default_factory=dict)
+    text_analysis: TextStateModelOutput | None = None
 
     def snapshot(self, event_count: int, *, persistent: bool = False) -> dict[str, Any]:
         def dump(value: Any) -> Any:
@@ -141,6 +143,7 @@ class SessionState:
             "model_source": self.model_source,
             "degraded_reasons": list(self.degraded_reasons),
             "component_health": self.component_health,
+            "text_analysis": dump(self.text_analysis),
         }
 
 
@@ -319,6 +322,68 @@ class Orchestrator:
                 session, DemoState.LISTENING, {"input": "STEPAUDIO_OR_TEXT_FALLBACK"}
             )
 
+    def start_text_analysis_session(
+        self, output: TextStateModelOutput
+    ) -> SessionState:
+        """Enter the Demo interaction flow from a server-owned analysis result."""
+
+        with self._lock:
+            self.initialize_persistence()
+            session = SessionState(
+                session_id=f"session-{uuid4().hex}",
+                runtime_mode="TEXT_ANALYSIS",
+                perception_source="TEXT_ONLY",
+                interaction_source="TEXT_ANALYSIS",
+                model_source="STEP3",
+                text_analysis=output,
+            )
+            self.sessions[session.session_id] = session
+            self.audit_log.record(
+                session_id=session.session_id,
+                event_type="SESSION_CREATED",
+                payload={
+                    "initial_state": DemoState.IDLE.value,
+                    "runtime_mode": "TEXT_ANALYSIS",
+                    "raw_text_stored": False,
+                },
+                status="CREATED",
+                source_agent="text-analysis-bridge",
+            )
+            self._transition(
+                session,
+                DemoState.MOOD_ANALYSIS,
+                {
+                    "model_source": "STEP3",
+                    "candidate_labels": [
+                        item.label.value for item in output.state_hypotheses
+                    ],
+                    "raw_text_stored": False,
+                },
+            )
+            self.audit_log.record(
+                session_id=session.session_id,
+                event_type="POLICY_CLARIFICATION_DECISION",
+                payload={
+                    "required": True,
+                    "reason_codes": [
+                        "TEXT_ANALYSIS_REQUIRES_EXPLICIT_CONFIRMATION"
+                    ],
+                    "model_prose_used_as_command": False,
+                    "model_source": "STEP3",
+                },
+                status="SUCCEEDED",
+                source_agent="policy-engine",
+            )
+            return self._transition(
+                session,
+                DemoState.CLARIFICATION_REQUIRED,
+                {
+                    "reason_codes": [
+                        "TEXT_ANALYSIS_REQUIRES_EXPLICIT_CONFIRMATION"
+                    ]
+                },
+            )
+
     def _load_live_weather(self, session: SessionState) -> dict[str, Any]:
         now = self._now()
         raw_request = {
@@ -477,7 +542,7 @@ class Orchestrator:
             self._transition(
                 session,
                 DemoState.USER_CLARIFIED,
-                {"answer": answer.value, "mock": True},
+                {"answer": answer.value, "mock": session.runtime_mode == "MOCK"},
             )
             return self._prepare_actions(session)
 
@@ -507,18 +572,27 @@ class Orchestrator:
             session = self.get_session(session_id)
             if not session.active:
                 return session
-            session.person_present = False
-            self.audit_log.record(
-                session_id=session.session_id,
-                event_type="PERSON_LEFT",
-                payload={
-                    "person_present": False,
-                    "input_source": session.perception_source,
-                    "mock": True,
-                },
-                status="OBSERVED",
-                source_agent="vision-mock",
-            )
+            if session.person_present:
+                session.person_present = False
+                self.audit_log.record(
+                    session_id=session.session_id,
+                    event_type="PERSON_LEFT",
+                    payload={
+                        "person_present": False,
+                        "input_source": session.perception_source,
+                        "mock": session.runtime_mode == "MOCK",
+                    },
+                    status="OBSERVED",
+                    source_agent="vision-mock",
+                )
+            else:
+                self.audit_log.record(
+                    session_id=session.session_id,
+                    event_type="TEXT_SESSION_CLOSED",
+                    payload={"person_event_claimed": False},
+                    status="OBSERVED",
+                    source_agent="text-analysis-bridge",
+                )
             session.active = False
             self.audit_log.record(
                 session_id=session.session_id,

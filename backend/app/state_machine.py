@@ -34,7 +34,9 @@ class DemoState(StrEnum):
 
 
 ALLOWED_TRANSITIONS: dict[DemoState, frozenset[DemoState]] = {
-    DemoState.IDLE: frozenset({DemoState.PERSON_DETECTED, DemoState.CAMERA_FAILED}),
+    DemoState.IDLE: frozenset(
+        {DemoState.PERSON_DETECTED, DemoState.MOOD_ANALYSIS, DemoState.CAMERA_FAILED}
+    ),
     DemoState.PERSON_DETECTED: frozenset(
         {DemoState.CONTEXT_READY, DemoState.API_FAILED, DemoState.PRIVACY_REJECTED}
     ),

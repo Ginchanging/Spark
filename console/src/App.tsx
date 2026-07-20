@@ -17,6 +17,7 @@ import type {
   PersistedAction,
   SessionSnapshot,
   LiveHealth,
+  TextAnalysisResponse,
 } from "./types";
 
 const SCENARIOS: Array<{ scenario: MockScenario; label: string; tone?: string }> = [
@@ -28,6 +29,18 @@ const SCENARIOS: Array<{ scenario: MockScenario; label: string; tone?: string }>
 ];
 
 const TEXT_OPTIONS: DemoText[] = ["主要是身体累", "主要是心情低落", "其他原因"];
+
+const CLARIFICATION_BY_ANALYSIS: Record<string, DemoText> = {
+  PHYSICAL_FATIGUE: "主要是身体累",
+  EMOTIONAL_LOW: "主要是心情低落",
+  STRESSED: "主要是心情低落",
+  ANXIOUS: "主要是心情低落",
+  LONELY: "主要是心情低落",
+  ANGRY: "主要是心情低落",
+  HAPPY: "其他原因",
+  CALM: "其他原因",
+  OTHER: "其他原因",
+};
 
 const STATE_COPY: Record<string, string> = {
   IDLE: "等待人物进入感知区域",
@@ -59,6 +72,12 @@ const STATE_COPY: Record<string, string> = {
 const LABELS: Record<string, string> = {
   PHYSICAL_FATIGUE: "身体疲劳",
   EMOTIONAL_LOW: "情绪低落",
+  HAPPY: "开心",
+  STRESSED: "压力",
+  ANXIOUS: "焦虑",
+  LONELY: "孤独",
+  ANGRY: "愤怒",
+  CALM: "平静",
   OTHER: "其他",
   PLAY_MUSIC: "播放舒缓音乐",
   SET_AC: "设置空调",
@@ -179,6 +198,10 @@ function App() {
   const [livePolling, setLivePolling] = useState(false);
   const [liveHealth, setLiveHealth] = useState<LiveHealth | null>(null);
   const [ttsStatus, setTtsStatus] = useState<string | null>(null);
+  const [analysisText, setAnalysisText] = useState("");
+  const [analysisBusy, setAnalysisBusy] = useState(false);
+  const [analysisResult, setAnalysisResult] = useState<TextAnalysisResponse | null>(null);
+  const [analysisError, setAnalysisError] = useState<string | null>(null);
   const disconnectRef = useRef<(() => void) | null>(null);
   const liveSessionRef = useRef<string | null>(null);
 
@@ -384,6 +407,46 @@ function App() {
     });
   };
 
+  const analyzeTextState = async () => {
+    const text = analysisText.trim();
+    if (!text) return;
+    setAnalysisBusy(true);
+    setAnalysisError(null);
+    setAnalysisResult(null);
+    try {
+      setAnalysisResult(await api.analyzeText(text));
+    } catch (analysisFailure) {
+      setAnalysisError(humanError(analysisFailure));
+    } finally {
+      setAnalysisBusy(false);
+    }
+  };
+
+  const continueTextAnalysis = async () => {
+    if (!analysisResult) return;
+    setAnalysisBusy(true);
+    setAnalysisError(null);
+    try {
+      disconnectRef.current?.();
+      dispatch({ type: "new-session" });
+      const snapshot = await api.continueTextAnalysis(analysisResult.analysis_id);
+      setTextInput(
+        CLARIFICATION_BY_ANALYSIS[analysisResult.primary_state.label] ?? "其他原因",
+      );
+      sessionStorage.setItem("spark-demo-session-id", snapshot.session_id);
+      sessionStorage.setItem("spark-demo-session-mode", "mock");
+      await hydrate(snapshot);
+      window.setTimeout(
+        () => document.getElementById("decision-panel")?.scrollIntoView({ behavior: "smooth" }),
+        0,
+      );
+    } catch (continuationFailure) {
+      setAnalysisError(humanError(continuationFailure));
+    } finally {
+      setAnalysisBusy(false);
+    }
+  };
+
   const session = state.session;
   const weatherTransition = transitionTo(state, "CONTEXT_READY");
   const weather = asRecord(asRecord(asRecord(weatherTransition?.payload).details).weather);
@@ -424,10 +487,14 @@ function App() {
 
   const orderedHypotheses = useMemo(
     () =>
-      [...(session?.step3_output?.state_hypotheses ?? [])].sort(
+      [...(
+        session?.text_analysis?.state_hypotheses ??
+        session?.step3_output?.state_hypotheses ??
+        []
+      )].sort(
         (left, right) => right.confidence - left.confidence,
       ),
-    [session?.step3_output?.state_hypotheses],
+    [session?.step3_output?.state_hypotheses, session?.text_analysis?.state_hypotheses],
   );
 
   return (
@@ -444,6 +511,8 @@ function App() {
           <span className="pure-mock">
             {session?.runtime_mode === "LIVE"
               ? "LIVE WEATHER + LOCAL MUSIC · AC MOCK"
+              : session?.runtime_mode === "TEXT_ANALYSIS"
+                ? "STEP3 TEXT · EXPLICIT CONFIRMATION · ACTIONS MOCK"
               : "PURE MOCK · 无物理动作"}
           </span>
           <span className={`connection connection-${state.connection}`}>
@@ -452,6 +521,77 @@ function App() {
           <StatusPill value={session?.state ?? "NO_SESSION"} muted={!session} />
         </div>
       </header>
+
+      <section className="analysis-panel" aria-labelledby="text-analysis-title">
+        <div className="analysis-copy">
+          <span className="eyebrow">EXPERIMENTAL · DGX SPARK STEP3</span>
+          <h2 id="text-analysis-title">实验性文本状态分析</h2>
+          <p>输入一段短文本，由 DGX Spark 上的 Step3 模型返回候选状态；确认结果后可显式进入陪伴 Demo 的交互与判断区。</p>
+          <strong>实验性结果，不构成心理或医疗判断。</strong>
+        </div>
+        <div className="analysis-workspace">
+          <label htmlFor="analysis-text">用户文本</label>
+          <textarea
+            id="analysis-text"
+            maxLength={500}
+            rows={4}
+            value={analysisText}
+            placeholder="例如：今天项目终于完成了，我特别开心。"
+            onChange={(event) => setAnalysisText(event.target.value)}
+          />
+          <div className="analysis-controls">
+            <small>{analysisText.length} / 500</small>
+            <button
+              className="primary"
+              disabled={analysisBusy || !analysisText.trim()}
+              onClick={() => void analyzeTextState()}
+            >
+              {analysisBusy ? "Step3 分析中…" : "分析状态"}
+            </button>
+          </div>
+          {analysisError && (
+            <div className="analysis-error" role="alert">
+              模型分析不可用：{analysisError}。未使用规则兜底。
+            </div>
+          )}
+        </div>
+        <div className="analysis-results" aria-live="polite">
+          {analysisResult ? (
+            <>
+              <div className="analysis-primary">
+                <span>主要候选</span>
+                <strong>{analysisResult.primary_state.display_name}</strong>
+                <code>{analysisResult.primary_state.label}</code>
+                <b>{Math.round(analysisResult.primary_state.confidence * 100)}%</b>
+              </div>
+              <div className="analysis-candidates">
+                {analysisResult.candidates.map((candidate) => (
+                  <article key={candidate.label}>
+                    <div>
+                      <strong>{candidate.display_name}</strong>
+                      <span>{Math.round(candidate.confidence * 100)}%</span>
+                    </div>
+                    <code>{candidate.label}</code>
+                    {candidate.evidence.length > 0 && (
+                      <ul>{candidate.evidence.map((item) => <li key={item}>{item}</li>)}</ul>
+                    )}
+                  </article>
+                ))}
+              </div>
+              <small>模型自报置信度（未校准） · {analysisResult.latency_ms} ms · LOCAL</small>
+              <button
+                className="primary analysis-continue"
+                disabled={analysisBusy}
+                onClick={() => void continueTextAnalysis()}
+              >
+                {analysisBusy ? "正在进入交互…" : "使用此结果进入交互与判断"}
+              </button>
+            </>
+          ) : (
+            <p className="analysis-placeholder">尚未分析。文本不会写入 SQLite，也不会触发动作。</p>
+          )}
+        </div>
+      </section>
 
       <section className="command-bar" aria-label="Demo 场景控制">
         <div className="scenario-buttons">
@@ -497,11 +637,13 @@ function App() {
           >
             <div className="scene-grid" />
             <div className="room-label">
-              {session?.perception_source === "CAMERA"
-                ? "CAMERA METADATA · RAW FRAME NOT STORED"
-                : session?.perception_source === "VIDEO"
-                  ? "APPROVED DEMO VIDEO · RAW FRAME NOT STORED"
-                  : "LIVING ROOM · SYNTHETIC STATIC SCENE"}
+              {session?.perception_source === "TEXT_ONLY"
+                ? "TEXT ENTRY · NO CAMERA OR RAW MEDIA"
+                : session?.perception_source === "CAMERA"
+                  ? "CAMERA METADATA · RAW FRAME NOT STORED"
+                  : session?.perception_source === "VIDEO"
+                    ? "APPROVED DEMO VIDEO · RAW FRAME NOT STORED"
+                    : "LIVING ROOM · SYNTHETIC STATIC SCENE"}
             </div>
             <div className="person-shape"><span /><i /></div>
             {session?.person_present && (
@@ -513,15 +655,17 @@ function App() {
             <div className="scene-footer">
               <span>{session?.person_present ? "● PERSON PRESENT" : "○ NO PERSON"}</span>
               <span>
-                {session?.runtime_mode === "LIVE"
-                  ? `${session.perception_source} · LOCAL ADAPTER`
-                  : "CAMERA OFFLINE · MOCK ACTIVE"}
+                {session?.runtime_mode === "TEXT_ANALYSIS"
+                  ? "TEXT ONLY · NO PERSON CLAIM"
+                  : session?.runtime_mode === "LIVE"
+                    ? `${session.perception_source} · LOCAL ADAPTER`
+                    : "CAMERA OFFLINE · MOCK ACTIVE"}
               </span>
             </div>
           </div>
           <div className="agent-list">
-            <div><span>Vision Agent</span><strong>{session ? "MOCK_READY" : "IDLE"}</strong></div>
-            <div><span>人物事件</span><strong>{session?.person_present ? "PERSON_DETECTED" : session && !session.active ? "PERSON_LEFT" : "—"}</strong></div>
+            <div><span>Vision Agent</span><strong>{session?.perception_source === "TEXT_ONLY" ? "NOT_USED" : session ? "MOCK_READY" : "IDLE"}</strong></div>
+            <div><span>人物事件</span><strong>{session?.perception_source === "TEXT_ONLY" ? "NOT_APPLICABLE" : session?.person_present ? "PERSON_DETECTED" : session && !session.active ? "PERSON_LEFT" : "—"}</strong></div>
             <div><span>Step3-VL</span><strong>{session?.model_source ?? (session?.step3_output ? "STRUCTURED_OUTPUT" : "IDLE")}</strong></div>
             <div><span>交互来源</span><strong>{session?.interaction_source ?? "NONE"}</strong></div>
           </div>
@@ -545,15 +689,21 @@ function App() {
           )}
         </section>
 
-        <section className="panel decision-panel">
+        <section className="panel decision-panel" id="decision-panel">
           <div className="panel-title">
             <div><span className="eyebrow">02 · REASONING</span><h2>交互与判断</h2></div>
             <span className="state-code" data-testid="state">{session?.state ?? "NO_SESSION"}</span>
           </div>
 
           <div className="transcript-block">
-            <span className="section-label">ASR · MOCK TRANSCRIPT</span>
-            <p>{session?.transcript ?? "等待合成输入。"}</p>
+            <span className="section-label">
+              {session?.runtime_mode === "TEXT_ANALYSIS" ? "TEXT · NOT PERSISTED" : "ASR · MOCK TRANSCRIPT"}
+            </span>
+            <p>
+              {session?.runtime_mode === "TEXT_ANALYSIS"
+                ? "原始分析文本未写入 Session 或 SQLite。"
+                : session?.transcript ?? "等待合成输入。"}
+            </p>
             {session?.last_text_input && <blockquote>文本澄清：{session.last_text_input}</blockquote>}
           </div>
 
@@ -582,7 +732,11 @@ function App() {
                   : "提交澄清"}
               </button>
             </div>
-            <small>仅接受固定 Demo 选项；不进行自由文本模型推理。</small>
+            <small>
+              {session?.runtime_mode === "TEXT_ANALYSIS"
+                ? "分析候选已带入；必须使用固定选项显式确认后，Policy 才能创建待授权 Action。"
+                : "仅接受固定 Demo 选项；不进行自由文本模型推理。"}
+            </small>
           </div>
 
           <div className="reasoning-stages">

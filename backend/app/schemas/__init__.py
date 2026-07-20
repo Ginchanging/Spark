@@ -12,6 +12,16 @@ from .actions import (
     ExecutionStatus,
     MusicActionPayload,
 )
+from .analysis import (
+    TEXT_STATE_DISPLAY_NAMES,
+    TextAnalysisRequest,
+    TextAnalysisResponse,
+    TextStateHypothesis,
+    TextStateLabel,
+    TextStateModelOutput,
+    TextStateResult,
+    build_text_analysis_response,
+)
 from .events import Event, NetworkScope, PrivacyLevel
 from .network import ACPayload, MusicPayload, NetworkCall, NetworkDestination, WeatherPayload
 from .persistence import (
@@ -40,6 +50,7 @@ __all__ = [
     "ActionResult",
     "ActionType",
     "AuthorizationStatus",
+    "TEXT_STATE_DISPLAY_NAMES",
     "ClarificationCandidate",
     "Event",
     "ExecutionStatus",
@@ -59,5 +70,12 @@ __all__ = [
     "StateHypothesis",
     "StateLabel",
     "Step3Output",
+    "TextAnalysisRequest",
+    "TextAnalysisResponse",
+    "TextStateHypothesis",
+    "TextStateLabel",
+    "TextStateModelOutput",
+    "TextStateResult",
     "WeatherPayload",
+    "build_text_analysis_response",
 ]

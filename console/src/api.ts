@@ -4,6 +4,7 @@ import type {
   PersistedAction,
   SessionSnapshot,
   LiveHealth,
+  TextAnalysisResponse,
 } from "./types";
 
 export type MockScenario =
@@ -46,6 +47,16 @@ async function jsonRequest<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  analyzeText: (text: string) =>
+    jsonRequest<TextAnalysisResponse>("/v1/analysis/text", {
+      method: "POST",
+      body: JSON.stringify({ text }),
+    }),
+  continueTextAnalysis: (analysisId: string) =>
+    jsonRequest<SessionSnapshot>(`/v1/analysis/text/${analysisId}/sessions`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
   createSession: (scenario: MockScenario) =>
     jsonRequest<SessionSnapshot>("/v1/mock/sessions", {
       method: "POST",

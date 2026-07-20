@@ -71,11 +71,62 @@ class Step3AdapterTests(unittest.TestCase):
         self.assertEqual(output.state_hypotheses[0].label.value, "PHYSICAL_FATIGUE")
         request_text = json.dumps(transport.requests[0]["body"])
         self.assertNotIn("synthetic-jpeg", request_text)
+        request_body = transport.requests[0]["body"]
+        self.assertEqual(request_body["max_tokens"], 768)
+        self.assertEqual(request_body["tool_choice"], "none")
+        self.assertEqual(
+            request_body["chat_template_kwargs"], {"enable_thinking": False}
+        )
+        self.assertEqual(request_body["thinking_token_budget"], 0)
+        self.assertEqual(request_body["response_format"]["type"], "json_schema")
+        self.assertTrue(request_body["response_format"]["json_schema"]["strict"])
+
+    def test_health_uses_model_discovery_and_requires_the_served_model(self) -> None:
+        ready_transport = FakeTransport(
+            TransportResponse(
+                200,
+                {"object": "list", "data": [{"id": "step3-vl"}]},
+                7,
+            )
+        )
+        health = Step3Adapter(
+            "http://step3-vl:8000", transport=ready_transport
+        ).health()
+        self.assertTrue(health.available)
+        self.assertEqual(health.status, "READY")
+        self.assertEqual(ready_transport.requests[0]["path"], "/v1/models")
+
+        unavailable = Step3Adapter(
+            "http://step3-vl:8000",
+            transport=FakeTransport(
+                TransportResponse(200, {"object": "list", "data": [],}, 5)
+            ),
+        ).health()
+        self.assertFalse(unavailable.available)
+        self.assertEqual(unavailable.status, "MODEL_NOT_READY")
 
     def test_tool_calls_forbidden_fields_and_schema_errors_are_rejected(self) -> None:
         tool_call = TransportResponse(
             200,
-            {"choices": [{"message": {"content": "{}", "tool_calls": []}}]},
+            {
+                "choices": [
+                    {
+                        "message": {
+                            "content": "{}",
+                            "tool_calls": [
+                                {
+                                    "id": "call-forbidden",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "forbidden",
+                                        "arguments": "{}",
+                                    },
+                                }
+                            ],
+                        }
+                    }
+                ]
+            },
             1,
         )
         forbidden = step3_data()
@@ -87,6 +138,14 @@ class Step3AdapterTests(unittest.TestCase):
                 Step3Adapter(
                     "http://step3-vl:8000", transport=FakeTransport(response)
                 ).analyze("synthetic")
+
+    def test_empty_tool_call_envelope_is_not_an_actual_tool_call(self) -> None:
+        response = self._response(step3_data())
+        response.body["choices"][0]["message"]["tool_calls"] = []
+        output, _ = Step3Adapter(
+            "http://step3-vl:8000", transport=FakeTransport(response)
+        ).analyze("synthetic")
+        self.assertEqual(output.state_hypotheses[0].label.value, "PHYSICAL_FATIGUE")
 
     def test_local_transport_rejects_public_or_https_destinations_before_io(self) -> None:
         transport = LocalJSONTransport()
