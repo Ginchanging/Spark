@@ -1,0 +1,1704 @@
+{
+  "benchmarks": [
+    {
+      "count": 20,
+      "failure_count": 0,
+      "implementation": "MOCK",
+      "interface": "MOCK_STEP3",
+      "latency_population": "ALL_ATTEMPTS",
+      "max_ms": 0.246,
+      "mean_ms": 0.019,
+      "min_ms": 0.006,
+      "minimum_success_count": 20,
+      "p50_ms": 0.007,
+      "p95_ms": 0.011,
+      "passed": true,
+      "samples": [
+        {
+          "error_code": null,
+          "index": 1,
+          "latency_ms": 0.246,
+          "outcome": "STRICT_SCHEMA",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 2,
+          "latency_ms": 0.011,
+          "outcome": "STRICT_SCHEMA",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 3,
+          "latency_ms": 0.008,
+          "outcome": "STRICT_SCHEMA",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 4,
+          "latency_ms": 0.007,
+          "outcome": "STRICT_SCHEMA",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 5,
+          "latency_ms": 0.007,
+          "outcome": "STRICT_SCHEMA",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 6,
+          "latency_ms": 0.007,
+          "outcome": "STRICT_SCHEMA",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 7,
+          "latency_ms": 0.006,
+          "outcome": "STRICT_SCHEMA",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 8,
+          "latency_ms": 0.008,
+          "outcome": "STRICT_SCHEMA",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 9,
+          "latency_ms": 0.008,
+          "outcome": "STRICT_SCHEMA",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 10,
+          "latency_ms": 0.007,
+          "outcome": "STRICT_SCHEMA",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 11,
+          "latency_ms": 0.006,
+          "outcome": "STRICT_SCHEMA",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 12,
+          "latency_ms": 0.006,
+          "outcome": "STRICT_SCHEMA",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 13,
+          "latency_ms": 0.006,
+          "outcome": "STRICT_SCHEMA",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 14,
+          "latency_ms": 0.009,
+          "outcome": "STRICT_SCHEMA",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 15,
+          "latency_ms": 0.006,
+          "outcome": "STRICT_SCHEMA",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 16,
+          "latency_ms": 0.006,
+          "outcome": "STRICT_SCHEMA",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 17,
+          "latency_ms": 0.006,
+          "outcome": "STRICT_SCHEMA",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 18,
+          "latency_ms": 0.007,
+          "outcome": "STRICT_SCHEMA",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 19,
+          "latency_ms": 0.006,
+          "outcome": "STRICT_SCHEMA",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 20,
+          "latency_ms": 0.006,
+          "outcome": "STRICT_SCHEMA",
+          "success": true
+        }
+      ],
+      "success_count": 20,
+      "success_rate": 1.0
+    },
+    {
+      "count": 20,
+      "failure_count": 20,
+      "implementation": "LOCAL_ADAPTER",
+      "interface": "REAL_STEP3",
+      "latency_population": "ALL_ATTEMPTS",
+      "max_ms": 2707.481,
+      "mean_ms": 2693.719,
+      "min_ms": 2680.914,
+      "minimum_success_count": 0,
+      "p50_ms": 2693.512,
+      "p95_ms": 2704.616,
+      "passed": true,
+      "samples": [
+        {
+          "error_code": "MODEL_UNAVAILABLE",
+          "index": 1,
+          "latency_ms": 2689.476,
+          "outcome": "FAILED",
+          "success": false
+        },
+        {
+          "error_code": "MODEL_UNAVAILABLE",
+          "index": 2,
+          "latency_ms": 2695.325,
+          "outcome": "FAILED",
+          "success": false
+        },
+        {
+          "error_code": "MODEL_UNAVAILABLE",
+          "index": 3,
+          "latency_ms": 2699.495,
+          "outcome": "FAILED",
+          "success": false
+        },
+        {
+          "error_code": "MODEL_UNAVAILABLE",
+          "index": 4,
+          "latency_ms": 2701.369,
+          "outcome": "FAILED",
+          "success": false
+        },
+        {
+          "error_code": "MODEL_UNAVAILABLE",
+          "index": 5,
+          "latency_ms": 2683.483,
+          "outcome": "FAILED",
+          "success": false
+        },
+        {
+          "error_code": "MODEL_UNAVAILABLE",
+          "index": 6,
+          "latency_ms": 2694.069,
+          "outcome": "FAILED",
+          "success": false
+        },
+        {
+          "error_code": "MODEL_UNAVAILABLE",
+          "index": 7,
+          "latency_ms": 2699.21,
+          "outcome": "FAILED",
+          "success": false
+        },
+        {
+          "error_code": "MODEL_UNAVAILABLE",
+          "index": 8,
+          "latency_ms": 2693.099,
+          "outcome": "FAILED",
+          "success": false
+        },
+        {
+          "error_code": "MODEL_UNAVAILABLE",
+          "index": 9,
+          "latency_ms": 2698.526,
+          "outcome": "FAILED",
+          "success": false
+        },
+        {
+          "error_code": "MODEL_UNAVAILABLE",
+          "index": 10,
+          "latency_ms": 2691.773,
+          "outcome": "FAILED",
+          "success": false
+        },
+        {
+          "error_code": "MODEL_UNAVAILABLE",
+          "index": 11,
+          "latency_ms": 2704.616,
+          "outcome": "FAILED",
+          "success": false
+        },
+        {
+          "error_code": "MODEL_UNAVAILABLE",
+          "index": 12,
+          "latency_ms": 2687.48,
+          "outcome": "FAILED",
+          "success": false
+        },
+        {
+          "error_code": "MODEL_UNAVAILABLE",
+          "index": 13,
+          "latency_ms": 2697.706,
+          "outcome": "FAILED",
+          "success": false
+        },
+        {
+          "error_code": "MODEL_UNAVAILABLE",
+          "index": 14,
+          "latency_ms": 2698.033,
+          "outcome": "FAILED",
+          "success": false
+        },
+        {
+          "error_code": "MODEL_UNAVAILABLE",
+          "index": 15,
+          "latency_ms": 2681.396,
+          "outcome": "FAILED",
+          "success": false
+        },
+        {
+          "error_code": "MODEL_UNAVAILABLE",
+          "index": 16,
+          "latency_ms": 2707.481,
+          "outcome": "FAILED",
+          "success": false
+        },
+        {
+          "error_code": "MODEL_UNAVAILABLE",
+          "index": 17,
+          "latency_ms": 2693.227,
+          "outcome": "FAILED",
+          "success": false
+        },
+        {
+          "error_code": "MODEL_UNAVAILABLE",
+          "index": 18,
+          "latency_ms": 2680.914,
+          "outcome": "FAILED",
+          "success": false
+        },
+        {
+          "error_code": "MODEL_UNAVAILABLE",
+          "index": 19,
+          "latency_ms": 2684.199,
+          "outcome": "FAILED",
+          "success": false
+        },
+        {
+          "error_code": "MODEL_UNAVAILABLE",
+          "index": 20,
+          "latency_ms": 2693.512,
+          "outcome": "FAILED",
+          "success": false
+        }
+      ],
+      "success_count": 0,
+      "success_rate": 0.0
+    },
+    {
+      "count": 20,
+      "failure_count": 0,
+      "implementation": "MOCK",
+      "interface": "MOCK_ASR",
+      "latency_population": "ALL_ATTEMPTS",
+      "max_ms": 0.003,
+      "mean_ms": 0.0,
+      "min_ms": 0.0,
+      "minimum_success_count": 20,
+      "p50_ms": 0.0,
+      "p95_ms": 0.002,
+      "passed": true,
+      "samples": [
+        {
+          "error_code": null,
+          "index": 1,
+          "latency_ms": 0.003,
+          "outcome": "TRANSCRIPT",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 2,
+          "latency_ms": 0.0,
+          "outcome": "TRANSCRIPT",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 3,
+          "latency_ms": 0.0,
+          "outcome": "TRANSCRIPT",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 4,
+          "latency_ms": 0.0,
+          "outcome": "TRANSCRIPT",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 5,
+          "latency_ms": 0.0,
+          "outcome": "TRANSCRIPT",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 6,
+          "latency_ms": 0.0,
+          "outcome": "TRANSCRIPT",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 7,
+          "latency_ms": 0.0,
+          "outcome": "TRANSCRIPT",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 8,
+          "latency_ms": 0.002,
+          "outcome": "TRANSCRIPT",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 9,
+          "latency_ms": 0.0,
+          "outcome": "TRANSCRIPT",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 10,
+          "latency_ms": 0.0,
+          "outcome": "TRANSCRIPT",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 11,
+          "latency_ms": 0.0,
+          "outcome": "TRANSCRIPT",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 12,
+          "latency_ms": 0.0,
+          "outcome": "TRANSCRIPT",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 13,
+          "latency_ms": 0.0,
+          "outcome": "TRANSCRIPT",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 14,
+          "latency_ms": 0.0,
+          "outcome": "TRANSCRIPT",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 15,
+          "latency_ms": 0.0,
+          "outcome": "TRANSCRIPT",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 16,
+          "latency_ms": 0.0,
+          "outcome": "TRANSCRIPT",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 17,
+          "latency_ms": 0.0,
+          "outcome": "TRANSCRIPT",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 18,
+          "latency_ms": 0.0,
+          "outcome": "TRANSCRIPT",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 19,
+          "latency_ms": 0.0,
+          "outcome": "TRANSCRIPT",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 20,
+          "latency_ms": 0.0,
+          "outcome": "TRANSCRIPT",
+          "success": true
+        }
+      ],
+      "success_count": 20,
+      "success_rate": 1.0
+    },
+    {
+      "count": 20,
+      "failure_count": 20,
+      "implementation": "LOCAL_ADAPTER_SYNTHETIC_FILENAME",
+      "interface": "REAL_ASR",
+      "latency_population": "ALL_ATTEMPTS",
+      "max_ms": 2701.156,
+      "mean_ms": 2693.211,
+      "min_ms": 2679.816,
+      "minimum_success_count": 0,
+      "p50_ms": 2694.22,
+      "p95_ms": 2698.581,
+      "passed": true,
+      "samples": [
+        {
+          "error_code": "MODEL_UNAVAILABLE",
+          "index": 1,
+          "latency_ms": 2695.3,
+          "outcome": "FAILED",
+          "success": false
+        },
+        {
+          "error_code": "MODEL_UNAVAILABLE",
+          "index": 2,
+          "latency_ms": 2692.514,
+          "outcome": "FAILED",
+          "success": false
+        },
+        {
+          "error_code": "MODEL_UNAVAILABLE",
+          "index": 3,
+          "latency_ms": 2698.258,
+          "outcome": "FAILED",
+          "success": false
+        },
+        {
+          "error_code": "MODEL_UNAVAILABLE",
+          "index": 4,
+          "latency_ms": 2679.816,
+          "outcome": "FAILED",
+          "success": false
+        },
+        {
+          "error_code": "MODEL_UNAVAILABLE",
+          "index": 5,
+          "latency_ms": 2693.796,
+          "outcome": "FAILED",
+          "success": false
+        },
+        {
+          "error_code": "MODEL_UNAVAILABLE",
+          "index": 6,
+          "latency_ms": 2698.369,
+          "outcome": "FAILED",
+          "success": false
+        },
+        {
+          "error_code": "MODEL_UNAVAILABLE",
+          "index": 7,
+          "latency_ms": 2685.776,
+          "outcome": "FAILED",
+          "success": false
+        },
+        {
+          "error_code": "MODEL_UNAVAILABLE",
+          "index": 8,
+          "latency_ms": 2695.226,
+          "outcome": "FAILED",
+          "success": false
+        },
+        {
+          "error_code": "MODEL_UNAVAILABLE",
+          "index": 9,
+          "latency_ms": 2682.199,
+          "outcome": "FAILED",
+          "success": false
+        },
+        {
+          "error_code": "MODEL_UNAVAILABLE",
+          "index": 10,
+          "latency_ms": 2697.434,
+          "outcome": "FAILED",
+          "success": false
+        },
+        {
+          "error_code": "MODEL_UNAVAILABLE",
+          "index": 11,
+          "latency_ms": 2701.156,
+          "outcome": "FAILED",
+          "success": false
+        },
+        {
+          "error_code": "MODEL_UNAVAILABLE",
+          "index": 12,
+          "latency_ms": 2691.371,
+          "outcome": "FAILED",
+          "success": false
+        },
+        {
+          "error_code": "MODEL_UNAVAILABLE",
+          "index": 13,
+          "latency_ms": 2697.597,
+          "outcome": "FAILED",
+          "success": false
+        },
+        {
+          "error_code": "MODEL_UNAVAILABLE",
+          "index": 14,
+          "latency_ms": 2694.262,
+          "outcome": "FAILED",
+          "success": false
+        },
+        {
+          "error_code": "MODEL_UNAVAILABLE",
+          "index": 15,
+          "latency_ms": 2688.285,
+          "outcome": "FAILED",
+          "success": false
+        },
+        {
+          "error_code": "MODEL_UNAVAILABLE",
+          "index": 16,
+          "latency_ms": 2691.997,
+          "outcome": "FAILED",
+          "success": false
+        },
+        {
+          "error_code": "MODEL_UNAVAILABLE",
+          "index": 17,
+          "latency_ms": 2698.581,
+          "outcome": "FAILED",
+          "success": false
+        },
+        {
+          "error_code": "MODEL_UNAVAILABLE",
+          "index": 18,
+          "latency_ms": 2694.22,
+          "outcome": "FAILED",
+          "success": false
+        },
+        {
+          "error_code": "MODEL_UNAVAILABLE",
+          "index": 19,
+          "latency_ms": 2690.42,
+          "outcome": "FAILED",
+          "success": false
+        },
+        {
+          "error_code": "MODEL_UNAVAILABLE",
+          "index": 20,
+          "latency_ms": 2697.645,
+          "outcome": "FAILED",
+          "success": false
+        }
+      ],
+      "success_count": 0,
+      "success_rate": 0.0
+    },
+    {
+      "count": 20,
+      "failure_count": 7,
+      "implementation": "REAL_OPEN_METEO_INTERNET",
+      "interface": "WEATHER_CONNECTOR",
+      "latency_population": "ALL_ATTEMPTS",
+      "max_ms": 5055.645,
+      "mean_ms": 3418.373,
+      "min_ms": 1781.742,
+      "minimum_success_count": 0,
+      "p50_ms": 2811.156,
+      "p95_ms": 5023.667,
+      "passed": true,
+      "samples": [
+        {
+          "error_code": "CONNECTOR_TRANSPORT_ERROR",
+          "index": 1,
+          "latency_ms": 5019.816,
+          "outcome": "FAILED",
+          "success": false
+        },
+        {
+          "error_code": "CONNECTOR_TRANSPORT_ERROR",
+          "index": 2,
+          "latency_ms": 5018.952,
+          "outcome": "FAILED",
+          "success": false
+        },
+        {
+          "error_code": null,
+          "index": 3,
+          "latency_ms": 3743.083,
+          "outcome": "REAL_API",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 4,
+          "latency_ms": 1797.323,
+          "outcome": "REAL_API",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 5,
+          "latency_ms": 3006.027,
+          "outcome": "REAL_API",
+          "success": true
+        },
+        {
+          "error_code": "CONNECTOR_TRANSPORT_ERROR",
+          "index": 6,
+          "latency_ms": 5021.903,
+          "outcome": "FAILED",
+          "success": false
+        },
+        {
+          "error_code": null,
+          "index": 7,
+          "latency_ms": 2572.96,
+          "outcome": "REAL_API",
+          "success": true
+        },
+        {
+          "error_code": "CONNECTOR_TRANSPORT_ERROR",
+          "index": 8,
+          "latency_ms": 5016.304,
+          "outcome": "FAILED",
+          "success": false
+        },
+        {
+          "error_code": null,
+          "index": 9,
+          "latency_ms": 2485.029,
+          "outcome": "REAL_API",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 10,
+          "latency_ms": 2174.69,
+          "outcome": "REAL_API",
+          "success": true
+        },
+        {
+          "error_code": "CONNECTOR_TRANSPORT_ERROR",
+          "index": 11,
+          "latency_ms": 5018.824,
+          "outcome": "FAILED",
+          "success": false
+        },
+        {
+          "error_code": null,
+          "index": 12,
+          "latency_ms": 2811.156,
+          "outcome": "REAL_API",
+          "success": true
+        },
+        {
+          "error_code": "CONNECTOR_TRANSPORT_ERROR",
+          "index": 13,
+          "latency_ms": 5055.645,
+          "outcome": "FAILED",
+          "success": false
+        },
+        {
+          "error_code": null,
+          "index": 14,
+          "latency_ms": 3725.162,
+          "outcome": "REAL_API",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 15,
+          "latency_ms": 2102.87,
+          "outcome": "REAL_API",
+          "success": true
+        },
+        {
+          "error_code": "CONNECTOR_TRANSPORT_ERROR",
+          "index": 16,
+          "latency_ms": 5023.667,
+          "outcome": "FAILED",
+          "success": false
+        },
+        {
+          "error_code": null,
+          "index": 17,
+          "latency_ms": 2396.774,
+          "outcome": "REAL_API",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 18,
+          "latency_ms": 1930.19,
+          "outcome": "REAL_API",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 19,
+          "latency_ms": 2665.335,
+          "outcome": "REAL_API",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 20,
+          "latency_ms": 1781.742,
+          "outcome": "REAL_API",
+          "success": true
+        }
+      ],
+      "success_count": 13,
+      "success_rate": 0.65
+    },
+    {
+      "count": 20,
+      "failure_count": 0,
+      "implementation": "TEMP_SQLITE_ROUND_TRIP",
+      "interface": "SQLITE_MEMORY",
+      "latency_population": "ALL_ATTEMPTS",
+      "max_ms": 69.871,
+      "mean_ms": 26.405,
+      "min_ms": 23.259,
+      "minimum_success_count": 20,
+      "p50_ms": 24.077,
+      "p95_ms": 24.822,
+      "passed": true,
+      "samples": [
+        {
+          "error_code": null,
+          "index": 1,
+          "latency_ms": 69.871,
+          "outcome": "CONFIRM_LIST_DELETE",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 2,
+          "latency_ms": 24.293,
+          "outcome": "CONFIRM_LIST_DELETE",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 3,
+          "latency_ms": 24.016,
+          "outcome": "CONFIRM_LIST_DELETE",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 4,
+          "latency_ms": 23.801,
+          "outcome": "CONFIRM_LIST_DELETE",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 5,
+          "latency_ms": 23.959,
+          "outcome": "CONFIRM_LIST_DELETE",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 6,
+          "latency_ms": 23.987,
+          "outcome": "CONFIRM_LIST_DELETE",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 7,
+          "latency_ms": 24.198,
+          "outcome": "CONFIRM_LIST_DELETE",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 8,
+          "latency_ms": 24.429,
+          "outcome": "CONFIRM_LIST_DELETE",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 9,
+          "latency_ms": 24.41,
+          "outcome": "CONFIRM_LIST_DELETE",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 10,
+          "latency_ms": 24.822,
+          "outcome": "CONFIRM_LIST_DELETE",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 11,
+          "latency_ms": 24.645,
+          "outcome": "CONFIRM_LIST_DELETE",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 12,
+          "latency_ms": 24.467,
+          "outcome": "CONFIRM_LIST_DELETE",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 13,
+          "latency_ms": 24.229,
+          "outcome": "CONFIRM_LIST_DELETE",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 14,
+          "latency_ms": 23.315,
+          "outcome": "CONFIRM_LIST_DELETE",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 15,
+          "latency_ms": 23.972,
+          "outcome": "CONFIRM_LIST_DELETE",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 16,
+          "latency_ms": 24.072,
+          "outcome": "CONFIRM_LIST_DELETE",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 17,
+          "latency_ms": 23.259,
+          "outcome": "CONFIRM_LIST_DELETE",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 18,
+          "latency_ms": 24.323,
+          "outcome": "CONFIRM_LIST_DELETE",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 19,
+          "latency_ms": 24.077,
+          "outcome": "CONFIRM_LIST_DELETE",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 20,
+          "latency_ms": 23.964,
+          "outcome": "CONFIRM_LIST_DELETE",
+          "success": true
+        }
+      ],
+      "success_count": 20,
+      "success_rate": 1.0
+    },
+    {
+      "count": 20,
+      "failure_count": 0,
+      "implementation": "ASGI_DETERMINISTIC_POLICY",
+      "interface": "ACTION_AUTHORIZATION",
+      "latency_population": "ALL_ATTEMPTS",
+      "max_ms": 0.516,
+      "mean_ms": 0.116,
+      "min_ms": 0.073,
+      "minimum_success_count": 20,
+      "p50_ms": 0.082,
+      "p95_ms": 0.153,
+      "passed": true,
+      "samples": [
+        {
+          "error_code": null,
+          "index": 1,
+          "latency_ms": 0.516,
+          "outcome": "REJECTED_AS_REQUESTED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 2,
+          "latency_ms": 0.143,
+          "outcome": "REJECTED_AS_REQUESTED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 3,
+          "latency_ms": 0.143,
+          "outcome": "REJECTED_AS_REQUESTED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 4,
+          "latency_ms": 0.131,
+          "outcome": "REJECTED_AS_REQUESTED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 5,
+          "latency_ms": 0.105,
+          "outcome": "REJECTED_AS_REQUESTED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 6,
+          "latency_ms": 0.085,
+          "outcome": "REJECTED_AS_REQUESTED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 7,
+          "latency_ms": 0.087,
+          "outcome": "REJECTED_AS_REQUESTED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 8,
+          "latency_ms": 0.092,
+          "outcome": "REJECTED_AS_REQUESTED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 9,
+          "latency_ms": 0.079,
+          "outcome": "REJECTED_AS_REQUESTED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 10,
+          "latency_ms": 0.09,
+          "outcome": "REJECTED_AS_REQUESTED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 11,
+          "latency_ms": 0.153,
+          "outcome": "REJECTED_AS_REQUESTED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 12,
+          "latency_ms": 0.081,
+          "outcome": "REJECTED_AS_REQUESTED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 13,
+          "latency_ms": 0.075,
+          "outcome": "REJECTED_AS_REQUESTED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 14,
+          "latency_ms": 0.073,
+          "outcome": "REJECTED_AS_REQUESTED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 15,
+          "latency_ms": 0.075,
+          "outcome": "REJECTED_AS_REQUESTED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 16,
+          "latency_ms": 0.074,
+          "outcome": "REJECTED_AS_REQUESTED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 17,
+          "latency_ms": 0.08,
+          "outcome": "REJECTED_AS_REQUESTED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 18,
+          "latency_ms": 0.077,
+          "outcome": "REJECTED_AS_REQUESTED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 19,
+          "latency_ms": 0.076,
+          "outcome": "REJECTED_AS_REQUESTED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 20,
+          "latency_ms": 0.082,
+          "outcome": "REJECTED_AS_REQUESTED",
+          "success": true
+        }
+      ],
+      "success_count": 20,
+      "success_rate": 1.0
+    },
+    {
+      "count": 20,
+      "failure_count": 0,
+      "implementation": "DETERMINISTIC_ALLOWLIST",
+      "interface": "PRIVACY_GUARD",
+      "latency_population": "ALL_ATTEMPTS",
+      "max_ms": 0.019,
+      "mean_ms": 0.008,
+      "min_ms": 0.006,
+      "minimum_success_count": 20,
+      "p50_ms": 0.008,
+      "p95_ms": 0.013,
+      "passed": true,
+      "samples": [
+        {
+          "error_code": null,
+          "index": 1,
+          "latency_ms": 0.019,
+          "outcome": "EXPECTED_ALLOWED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 2,
+          "latency_ms": 0.011,
+          "outcome": "EXPECTED_ALLOWED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 3,
+          "latency_ms": 0.01,
+          "outcome": "EXPECTED_ALLOWED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 4,
+          "latency_ms": 0.009,
+          "outcome": "EXPECTED_ALLOWED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 5,
+          "latency_ms": 0.009,
+          "outcome": "EXPECTED_ALLOWED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 6,
+          "latency_ms": 0.009,
+          "outcome": "EXPECTED_ALLOWED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 7,
+          "latency_ms": 0.008,
+          "outcome": "EXPECTED_ALLOWED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 8,
+          "latency_ms": 0.009,
+          "outcome": "EXPECTED_ALLOWED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 9,
+          "latency_ms": 0.009,
+          "outcome": "EXPECTED_ALLOWED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 10,
+          "latency_ms": 0.008,
+          "outcome": "EXPECTED_ALLOWED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 11,
+          "latency_ms": 0.013,
+          "outcome": "EXPECTED_REJECTED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 12,
+          "latency_ms": 0.007,
+          "outcome": "EXPECTED_REJECTED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 13,
+          "latency_ms": 0.006,
+          "outcome": "EXPECTED_REJECTED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 14,
+          "latency_ms": 0.006,
+          "outcome": "EXPECTED_REJECTED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 15,
+          "latency_ms": 0.006,
+          "outcome": "EXPECTED_REJECTED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 16,
+          "latency_ms": 0.006,
+          "outcome": "EXPECTED_REJECTED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 17,
+          "latency_ms": 0.006,
+          "outcome": "EXPECTED_REJECTED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 18,
+          "latency_ms": 0.006,
+          "outcome": "EXPECTED_REJECTED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 19,
+          "latency_ms": 0.006,
+          "outcome": "EXPECTED_REJECTED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 20,
+          "latency_ms": 0.006,
+          "outcome": "EXPECTED_REJECTED",
+          "success": true
+        }
+      ],
+      "success_count": 20,
+      "success_rate": 1.0
+    },
+    {
+      "count": 20,
+      "failure_count": 0,
+      "implementation": "REAL_LOCAL_MINIAUDIO",
+      "interface": "MUSIC_EXECUTOR",
+      "latency_population": "ALL_ATTEMPTS",
+      "max_ms": 636.079,
+      "mean_ms": 607.96,
+      "min_ms": 106.952,
+      "minimum_success_count": 20,
+      "p50_ms": 634.146,
+      "p95_ms": 635.048,
+      "passed": true,
+      "samples": [
+        {
+          "error_code": null,
+          "index": 1,
+          "latency_ms": 106.952,
+          "outcome": "PLAYBACK_STARTED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 2,
+          "latency_ms": 634.812,
+          "outcome": "PLAYBACK_STARTED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 3,
+          "latency_ms": 634.559,
+          "outcome": "PLAYBACK_STARTED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 4,
+          "latency_ms": 634.421,
+          "outcome": "PLAYBACK_STARTED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 5,
+          "latency_ms": 633.678,
+          "outcome": "PLAYBACK_STARTED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 6,
+          "latency_ms": 635.048,
+          "outcome": "PLAYBACK_STARTED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 7,
+          "latency_ms": 634.14,
+          "outcome": "PLAYBACK_STARTED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 8,
+          "latency_ms": 633.983,
+          "outcome": "PLAYBACK_STARTED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 9,
+          "latency_ms": 633.449,
+          "outcome": "PLAYBACK_STARTED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 10,
+          "latency_ms": 636.079,
+          "outcome": "PLAYBACK_STARTED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 11,
+          "latency_ms": 634.343,
+          "outcome": "PLAYBACK_STARTED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 12,
+          "latency_ms": 634.839,
+          "outcome": "PLAYBACK_STARTED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 13,
+          "latency_ms": 634.374,
+          "outcome": "PLAYBACK_STARTED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 14,
+          "latency_ms": 633.83,
+          "outcome": "PLAYBACK_STARTED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 15,
+          "latency_ms": 634.146,
+          "outcome": "PLAYBACK_STARTED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 16,
+          "latency_ms": 634.489,
+          "outcome": "PLAYBACK_STARTED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 17,
+          "latency_ms": 634.088,
+          "outcome": "PLAYBACK_STARTED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 18,
+          "latency_ms": 633.514,
+          "outcome": "PLAYBACK_STARTED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 19,
+          "latency_ms": 634.715,
+          "outcome": "PLAYBACK_STARTED",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 20,
+          "latency_ms": 633.743,
+          "outcome": "PLAYBACK_STARTED",
+          "success": true
+        }
+      ],
+      "success_count": 20,
+      "success_rate": 1.0
+    },
+    {
+      "count": 20,
+      "failure_count": 0,
+      "implementation": "LOCAL_MOCK",
+      "interface": "AC_MOCK",
+      "latency_population": "ALL_ATTEMPTS",
+      "max_ms": 0.079,
+      "mean_ms": 0.014,
+      "min_ms": 0.009,
+      "minimum_success_count": 20,
+      "p50_ms": 0.009,
+      "p95_ms": 0.021,
+      "passed": true,
+      "samples": [
+        {
+          "error_code": null,
+          "index": 1,
+          "latency_ms": 0.079,
+          "outcome": "SIMULATED_SUCCESS",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 2,
+          "latency_ms": 0.015,
+          "outcome": "SIMULATED_SUCCESS",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 3,
+          "latency_ms": 0.021,
+          "outcome": "SIMULATED_SUCCESS",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 4,
+          "latency_ms": 0.011,
+          "outcome": "SIMULATED_SUCCESS",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 5,
+          "latency_ms": 0.012,
+          "outcome": "SIMULATED_SUCCESS",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 6,
+          "latency_ms": 0.01,
+          "outcome": "SIMULATED_SUCCESS",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 7,
+          "latency_ms": 0.009,
+          "outcome": "SIMULATED_SUCCESS",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 8,
+          "latency_ms": 0.013,
+          "outcome": "SIMULATED_SUCCESS",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 9,
+          "latency_ms": 0.009,
+          "outcome": "SIMULATED_SUCCESS",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 10,
+          "latency_ms": 0.01,
+          "outcome": "SIMULATED_SUCCESS",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 11,
+          "latency_ms": 0.009,
+          "outcome": "SIMULATED_SUCCESS",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 12,
+          "latency_ms": 0.013,
+          "outcome": "SIMULATED_SUCCESS",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 13,
+          "latency_ms": 0.009,
+          "outcome": "SIMULATED_SUCCESS",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 14,
+          "latency_ms": 0.011,
+          "outcome": "SIMULATED_SUCCESS",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 15,
+          "latency_ms": 0.009,
+          "outcome": "SIMULATED_SUCCESS",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 16,
+          "latency_ms": 0.009,
+          "outcome": "SIMULATED_SUCCESS",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 17,
+          "latency_ms": 0.009,
+          "outcome": "SIMULATED_SUCCESS",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 18,
+          "latency_ms": 0.009,
+          "outcome": "SIMULATED_SUCCESS",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 19,
+          "latency_ms": 0.009,
+          "outcome": "SIMULATED_SUCCESS",
+          "success": true
+        },
+        {
+          "error_code": null,
+          "index": 20,
+          "latency_ms": 0.009,
+          "outcome": "SIMULATED_SUCCESS",
+          "success": true
+        }
+      ],
+      "success_count": 20,
+      "success_rate": 1.0
+    }
+  ],
+  "e2e": [
+    {
+      "count": 5,
+      "details": {
+        "ac_physical_action_performed": false,
+        "independent_authorization": true,
+        "input": "SYNTHETIC"
+      },
+      "mode": "FIXED_MOCK_DEMO",
+      "passed": true,
+      "success_count": 5,
+      "unique_session_count": 5
+    },
+    {
+      "count": 5,
+      "details": {
+        "audio_backend": "RECORDING_TEST_DOUBLE",
+        "model_fallback_count": 5,
+        "weather_transport": "SYNTHETIC_TEST_DOUBLE"
+      },
+      "mode": "MODEL_UNAVAILABLE_DEGRADED_DEMO",
+      "passed": true,
+      "success_count": 5,
+      "unique_session_count": 5
+    }
+  ],
+  "faults": [
+    {
+      "outcome": "SAFE_TERMINAL",
+      "passed": true,
+      "scenario": "CAMERA_FAILURE"
+    },
+    {
+      "outcome": "SAFE_TERMINAL",
+      "passed": true,
+      "scenario": "ASR_FAILURE"
+    },
+    {
+      "outcome": "SAFE_TERMINAL",
+      "passed": true,
+      "scenario": "STEP3_TIMEOUT"
+    },
+    {
+      "outcome": "REJECTED",
+      "passed": true,
+      "scenario": "STEP3_INVALID_SCHEMA"
+    },
+    {
+      "outcome": "SAFE_TERMINAL",
+      "passed": true,
+      "scenario": "WEATHER_API_FAILURE"
+    },
+    {
+      "outcome": "FIXED_DEMO",
+      "passed": true,
+      "scenario": "EXTERNAL_CONNECTOR_UNAVAILABLE"
+    },
+    {
+      "outcome": "TEXT_ONLY_FALLBACK",
+      "passed": true,
+      "scenario": "TTS_DELAY"
+    },
+    {
+      "outcome": "WRITE_BLOCKED",
+      "passed": true,
+      "scenario": "SQLITE_FAILURE"
+    },
+    {
+      "outcome": "BLOCKED_BEFORE_CONNECTOR",
+      "passed": true,
+      "scenario": "PRIVACY_REJECTION"
+    },
+    {
+      "outcome": "FAILED_NO_PHYSICAL_ACTION",
+      "passed": true,
+      "scenario": "MUSIC_FAILURE"
+    },
+    {
+      "outcome": "FAILED_MOCK_ONLY",
+      "passed": true,
+      "scenario": "AC_MOCK_FAILURE"
+    },
+    {
+      "outcome": "EXPIRED_NO_EXECUTION",
+      "passed": true,
+      "scenario": "ACTION_AUTHORIZATION_EXPIRED"
+    },
+    {
+      "outcome": "REJECTED_NO_EXECUTION",
+      "passed": true,
+      "scenario": "ACTION_ID_MISMATCH"
+    },
+    {
+      "outcome": "REJECTED_AFTER_FIRST",
+      "passed": true,
+      "scenario": "DUPLICATE_ACTION_EXECUTION"
+    }
+  ],
+  "generated_at": "2026-07-20T08:29:28.763338Z",
+  "model_restart_status": "NOT_RUN_NO_AUTHORIZATION",
+  "overall_pass": true,
+  "phase": "Phase 5",
+  "recovery": [
+    {
+      "auto_execution_count": 0,
+      "classification": "DEMO_OWNED_BACKEND_PROCESS_RESTART",
+      "connector_recreated": true,
+      "console_reloaded": true,
+      "passed": true,
+      "states": {
+        "approved": "APPROVED/NOT_STARTED",
+        "expired": "EXPIRED/NOT_STARTED",
+        "pending": "PENDING/NOT_STARTED",
+        "running": "APPROVED/FAILED",
+        "terminal": "APPROVED/SUCCEEDED"
+      }
+    }
+  ],
+  "sample_target": 20,
+  "schema_version": 1
+}
