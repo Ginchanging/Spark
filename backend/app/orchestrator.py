@@ -55,6 +55,12 @@ from backend.app.state_machine import DemoState, ensure_state_transition
 
 Clock = Callable[[], datetime]
 
+TEXT_CLARIFICATION_ANSWERS: dict[str, StateLabel] = {
+    "主要是身体累": StateLabel.PHYSICAL_FATIGUE,
+    "主要是心情低落": StateLabel.EMOTIONAL_LOW,
+    "其他原因": StateLabel.OTHER,
+}
+
 
 class MockScenario(StrEnum):
     SUCCESS = "success"
@@ -85,6 +91,11 @@ class SessionState:
     ac_action: ActionProposal | None = None
     authorizations: dict[str, ActionAuthorization] = field(default_factory=dict)
     results: dict[str, ActionResult] = field(default_factory=dict)
+    active: bool = True
+    person_present: bool = False
+    perception_source: str = "MOCK"
+    interaction_source: str = "NONE"
+    last_text_input: str | None = None
 
     def snapshot(self, event_count: int, *, persistent: bool = False) -> dict[str, Any]:
         def dump(value: Any) -> Any:
@@ -111,6 +122,11 @@ class SessionState:
             },
             "event_count": event_count,
             "storage": "SQLITE_DEMO" if persistent else "IN_MEMORY_MOCK_ONLY",
+            "active": self.active,
+            "person_present": self.person_present,
+            "perception_source": self.perception_source,
+            "interaction_source": self.interaction_source,
+            "last_text_input": self.last_text_input,
         }
 
 
@@ -163,6 +179,7 @@ class Orchestrator:
                 self.vision.detect_person(fail=scenario is MockScenario.CAMERA_FAILED)
             except CameraMockError:
                 return self._transition(session, DemoState.CAMERA_FAILED, {"mock": True})
+            session.person_present = True
             self._transition(session, DemoState.PERSON_DETECTED, {"mock": True})
 
             weather_payload: dict[str, Any] = {"city_code": "310000"}
@@ -227,6 +244,7 @@ class Orchestrator:
                 )
             except ASRMockError:
                 return self._transition(session, DemoState.ASR_FAILED, {"mock": True})
+            session.interaction_source = "MOCK_ASR"
             self._transition(session, DemoState.MOOD_ANALYSIS, {"mock": True})
 
             try:
@@ -261,6 +279,7 @@ class Orchestrator:
     def clarify(self, session_id: str, answer: StateLabel) -> SessionState:
         with self._lock:
             session = self.get_session(session_id)
+            self._ensure_session_active(session)
             if session.state is not DemoState.CLARIFICATION_REQUIRED:
                 raise InvalidOperation("session is not waiting for clarification")
             if not isinstance(answer, StateLabel):
@@ -273,6 +292,59 @@ class Orchestrator:
             )
             return self._prepare_actions(session)
 
+    def submit_text(self, session_id: str, text: str) -> SessionState:
+        with self._lock:
+            session = self.get_session(session_id)
+            self._ensure_session_active(session)
+            if session.state is not DemoState.CLARIFICATION_REQUIRED:
+                raise InvalidOperation("session is not waiting for clarification text")
+            try:
+                answer = TEXT_CLARIFICATION_ANSWERS[text]
+            except KeyError as error:
+                raise InvalidOperation("text is not an allowlisted Demo answer") from error
+            session.last_text_input = text
+            session.interaction_source = "TEXT"
+            self.audit_log.record(
+                session_id=session.session_id,
+                event_type="USER_TEXT_INPUT",
+                payload={"text": text, "input_source": "TEXT", "mock": True},
+                status="ACCEPTED",
+                source_agent="text-input",
+            )
+            return self.clarify(session_id, answer)
+
+    def reset_session(self, session_id: str) -> SessionState:
+        with self._lock:
+            session = self.get_session(session_id)
+            if not session.active:
+                return session
+            session.person_present = False
+            self.audit_log.record(
+                session_id=session.session_id,
+                event_type="PERSON_LEFT",
+                payload={
+                    "person_present": False,
+                    "input_source": session.perception_source,
+                    "mock": True,
+                },
+                status="OBSERVED",
+                source_agent="vision-mock",
+            )
+            session.active = False
+            self.audit_log.record(
+                session_id=session.session_id,
+                event_type="DEMO_RESET",
+                payload={
+                    "active": False,
+                    "pending_actions_executed": False,
+                    "memory_deleted": False,
+                    "mock": True,
+                },
+                status="RESET",
+                source_agent="orchestrator",
+            )
+            return session
+
     def authorize(
         self,
         session_id: str,
@@ -283,6 +355,7 @@ class Orchestrator:
     ) -> SessionState:
         with self._lock:
             session = self.get_session(session_id)
+            self._ensure_session_active(session)
             proposal = self._expected_proposal(session)
             if proposal is None or proposal.action_id != action_id:
                 self.audit_log.record(
@@ -641,6 +714,11 @@ class Orchestrator:
             raise InvalidOperation("SQLite persistence is not enabled")
         self.initialize_persistence()
         return self.persistence
+
+    @staticmethod
+    def _ensure_session_active(session: SessionState) -> None:
+        if not session.active:
+            raise InvalidOperation("session has been reset and is inactive")
 
     def _transition(
         self,

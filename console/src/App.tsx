@@ -1,0 +1,585 @@
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+
+import { APIError, api, connectEventStream } from "./api";
+import type { DemoText, MockScenario } from "./api";
+import {
+  actionButtonsEnabled,
+  initialState,
+  latestEvent,
+  reducer,
+  transitionTo,
+} from "./state";
+import type {
+  ActionProposal,
+  AuditEvent,
+  MemoryRecord,
+  PersistedAction,
+  SessionSnapshot,
+} from "./types";
+
+const SCENARIOS: Array<{ scenario: MockScenario; label: string; tone?: string }> = [
+  { scenario: "success", label: "模拟人物回家", tone: "primary" },
+  { scenario: "api_failed", label: "天气失败" },
+  { scenario: "model_timeout", label: "Step3 超时" },
+  { scenario: "asr_failed", label: "ASR 失败" },
+  { scenario: "privacy_rejected", label: "隐私违规" },
+];
+
+const TEXT_OPTIONS: DemoText[] = ["主要是身体累", "主要是心情低落", "其他原因"];
+
+const STATE_COPY: Record<string, string> = {
+  IDLE: "等待人物进入感知区域",
+  PERSON_DETECTED: "已检测到人物，正在准备环境上下文",
+  CONTEXT_READY: "环境上下文已就绪",
+  LISTENING: "正在监听合成语音输入",
+  MOOD_ANALYSIS: "Step3 正在生成结构化候选",
+  CLARIFICATION_REQUIRED: "确定性策略要求用户澄清",
+  USER_CLARIFIED: "已接收用户澄清，准备检索记忆",
+  MEMORY_RETRIEVED: "已读取确认记忆",
+  ACTION_PROPOSED: "已创建两个独立 Action",
+  WAITING_MUSIC_AUTHORIZATION: "等待音乐 Action 授权",
+  MUSIC_AUTHORIZED: "音乐已授权，进入 Mock 执行",
+  MUSIC_EXECUTED: "音乐 Mock 已完成，未发生物理动作",
+  WAITING_AC_AUTHORIZATION: "等待空调 Action 独立授权",
+  AC_AUTHORIZED: "空调已授权，进入 Mock 执行",
+  AC_EXECUTED: "空调 Mock 已完成，未发生物理动作",
+  COMPLETED: "本轮纯 Mock 演示完成",
+  MODEL_TIMEOUT: "Step3 Mock 超时，流程已安全停止",
+  API_FAILED: "天气 connector Mock 失败，流程已安全停止",
+  CAMERA_FAILED: "Vision Mock 失败，未检测到人物",
+  ASR_FAILED: "ASR Mock 失败，可重新开始并使用文本输入",
+  PRIVACY_REJECTED: "Privacy Guard 已拒绝违规 Payload",
+  ACTION_REJECTED: "用户拒绝当前 Action",
+  ACTION_EXPIRED: "Action 授权已过期",
+  ACTION_FAILED: "Action Mock 执行失败",
+};
+
+const LABELS: Record<string, string> = {
+  PHYSICAL_FATIGUE: "身体疲劳",
+  EMOTIONAL_LOW: "情绪低落",
+  OTHER: "其他",
+  PLAY_MUSIC: "播放舒缓音乐",
+  SET_AC: "设置空调",
+  SUGGEST_MUSIC: "建议音乐",
+};
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+function pretty(value: unknown): string {
+  return JSON.stringify(value ?? {}, null, 2);
+}
+
+function timeLabel(timestamp: string): string {
+  return new Intl.DateTimeFormat("zh-CN", {
+    timeZone: "Asia/Shanghai",
+    hour12: false,
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    fractionalSecondDigits: 3,
+  }).format(new Date(timestamp));
+}
+
+function humanError(error: unknown): string {
+  if (error instanceof APIError) return `${error.status} · ${error.message}`;
+  return error instanceof Error ? error.message : "未知错误";
+}
+
+function ScopeBadge({ scope }: { scope: string }) {
+  return <span className={`scope scope-${scope.toLowerCase()}`}>{scope}</span>;
+}
+
+function StatusPill({ value, muted = false }: { value: string; muted?: boolean }) {
+  return <span className={`status-pill ${muted ? "muted" : ""}`}>{value}</span>;
+}
+
+interface ActionCardProps {
+  title: string;
+  proposal: ActionProposal | null;
+  persisted?: PersistedAction;
+  session: SessionSnapshot | null;
+  enabled: boolean;
+  busy: boolean;
+  onDecision: (approved: boolean) => void;
+  testId: string;
+}
+
+function ActionCard({
+  title,
+  proposal,
+  persisted,
+  session,
+  enabled,
+  busy,
+  onDecision,
+  testId,
+}: ActionCardProps) {
+  const authorization = proposal ? session?.authorizations[proposal.action_id] : undefined;
+  const result = proposal ? session?.results[proposal.action_id] : undefined;
+  const authorizationStatus = persisted?.authorization_status ?? authorization?.authorization_status;
+  const executionStatus = persisted?.execution_status ?? result?.execution_status ?? "NOT_STARTED";
+  return (
+    <article className="action-card">
+      <div className="card-heading">
+        <div>
+          <span className="eyebrow">独立授权对象</span>
+          <h3>{title}</h3>
+        </div>
+        <ScopeBadge scope="LOCAL" />
+      </div>
+      {proposal ? (
+        <>
+          <code className="identifier" data-testid={testId}>{proposal.action_id}</code>
+          <div className="status-row">
+            <span>授权</span><StatusPill value={authorizationStatus ?? "PENDING"} />
+            <span>执行</span><StatusPill value={executionStatus} />
+          </div>
+          <pre className="mini-json">{pretty(proposal.payload)}</pre>
+          <div className="button-pair">
+            <button disabled={!enabled || busy} onClick={() => onDecision(true)}>
+              批准此 Action
+            </button>
+            <button className="secondary" disabled={!enabled || busy} onClick={() => onDecision(false)}>
+              拒绝
+            </button>
+          </div>
+          {(persisted?.result ?? result?.result) && (
+            <div className="mock-result">
+              <strong>Mock 执行结果</strong>
+              <span>physical_action_performed = false</span>
+            </div>
+          )}
+        </>
+      ) : (
+        <p className="empty-copy">等待后端创建 Action。</p>
+      )}
+    </article>
+  );
+}
+
+function App() {
+  const [state, dispatch] = useReducer(reducer, initialState);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [textInput, setTextInput] = useState<DemoText>(TEXT_OPTIONS[0]);
+  const disconnectRef = useRef<(() => void) | null>(null);
+
+  const refreshMemories = useCallback(async () => {
+    dispatch({ type: "memory", value: await api.listMemories() });
+  }, []);
+
+  const refreshActions = useCallback(async (snapshot: SessionSnapshot) => {
+    const proposals = [snapshot.music_action, snapshot.ac_action].filter(
+      (item): item is ActionProposal => Boolean(item),
+    );
+    await Promise.all(
+      proposals.map(async (proposal) => {
+        const action = await api.getAction(proposal.action_id);
+        dispatch({ type: "action", value: action });
+      }),
+    );
+  }, []);
+
+  const openStream = useCallback((sessionId: string) => {
+    disconnectRef.current?.();
+    disconnectRef.current = connectEventStream(
+      sessionId,
+      (event) => dispatch({ type: "events", value: [event] }),
+      (connection) => dispatch({ type: "connection", value: connection }),
+    );
+  }, []);
+
+  const hydrate = useCallback(
+    async (snapshot: SessionSnapshot, connect = true) => {
+      dispatch({ type: "session", value: snapshot });
+      const events = await api.getEvents(snapshot.session_id);
+      dispatch({ type: "events", value: events });
+      await refreshActions(snapshot);
+      if (connect && snapshot.active) openStream(snapshot.session_id);
+    },
+    [openStream, refreshActions],
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    const restore = async () => {
+      try {
+        await refreshMemories();
+        const sessionId = sessionStorage.getItem("spark-demo-session-id");
+        if (!sessionId) return;
+        const snapshot = await api.getSession(sessionId);
+        if (!cancelled) await hydrate(snapshot);
+      } catch (restoreError) {
+        sessionStorage.removeItem("spark-demo-session-id");
+        if (!cancelled && !(restoreError instanceof APIError && restoreError.status === 404)) {
+          setError(humanError(restoreError));
+        }
+      }
+    };
+    void restore();
+    return () => {
+      cancelled = true;
+      disconnectRef.current?.();
+    };
+  }, [hydrate, refreshMemories]);
+
+  const execute = useCallback(async (operation: () => Promise<void>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await operation();
+    } catch (operationError) {
+      setError(humanError(operationError));
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
+  const startScenario = (scenario: MockScenario) =>
+    execute(async () => {
+      disconnectRef.current?.();
+      dispatch({ type: "new-session" });
+      const snapshot = await api.createSession(scenario);
+      sessionStorage.setItem("spark-demo-session-id", snapshot.session_id);
+      await hydrate(snapshot);
+      await refreshMemories();
+    });
+
+  const submitText = () => {
+    if (!state.session) return;
+    void execute(async () => {
+      const snapshot = await api.submitText(state.session!.session_id, textInput);
+      await hydrate(snapshot, false);
+    });
+  };
+
+  const decide = (proposal: ActionProposal | null, approved: boolean) => {
+    if (!state.session || !proposal) return;
+    void execute(async () => {
+      const snapshot = await api.authorize(
+        state.session!.session_id,
+        proposal.action_id,
+        approved,
+      );
+      await hydrate(snapshot, false);
+    });
+  };
+
+  const resetDemo = () => {
+    if (!state.session) return;
+    void execute(async () => {
+      const snapshot = await api.reset(state.session!.session_id);
+      dispatch({ type: "session", value: snapshot });
+      dispatch({ type: "events", value: await api.getEvents(snapshot.session_id) });
+      sessionStorage.removeItem("spark-demo-session-id");
+      disconnectRef.current?.();
+      dispatch({ type: "connection", value: "offline" });
+    });
+  };
+
+  const confirmMemory = () =>
+    execute(async () => {
+      await api.confirmMemory();
+      await refreshMemories();
+    });
+
+  const deleteMemory = (memory: MemoryRecord) =>
+    execute(async () => {
+      await api.deleteMemory(memory.memory_id);
+      await refreshMemories();
+    });
+
+  const session = state.session;
+  const weatherTransition = transitionTo(state, "CONTEXT_READY");
+  const weather = asRecord(asRecord(asRecord(weatherTransition?.payload).details).weather);
+  const policyEvent = latestEvent(state, "POLICY_CLARIFICATION_DECISION");
+  const policy = asRecord(policyEvent?.payload);
+  const outboundEvent = latestEvent(state, "INTERNET_MOCK_REQUEST");
+  const outbound = asRecord(asRecord(outboundEvent?.payload).outbound_payload);
+  const privacyTransition = transitionTo(state, "PRIVACY_REJECTED");
+  const privacyDetails = asRecord(asRecord(privacyTransition?.payload).details);
+  const violationPaths = Array.isArray(privacyDetails.violation_paths)
+    ? privacyDetails.violation_paths.map(String)
+    : [];
+  const musicPersistent = session?.music_action
+    ? state.actions[session.music_action.action_id]
+    : undefined;
+  const acPersistent = session?.ac_action
+    ? state.actions[session.ac_action.action_id]
+    : undefined;
+  const connectionLabel = {
+    idle: "未连接",
+    connecting: "连接中",
+    live: "实时",
+    offline: "离线",
+  }[state.connection];
+
+  const orderedHypotheses = useMemo(
+    () =>
+      [...(session?.step3_output?.state_hypotheses ?? [])].sort(
+        (left, right) => right.confidence - left.confidence,
+      ),
+    [session?.step3_output?.state_hypotheses],
+  );
+
+  return (
+    <main className="app-shell">
+      <header className="topbar">
+        <div className="brand-lockup">
+          <span className="brand-mark">S</span>
+          <div>
+            <span className="eyebrow">DGX SPARK · ACTIVE COMPANION</span>
+            <h1>决策与隐私控制台</h1>
+          </div>
+        </div>
+        <div className="header-status">
+          <span className="pure-mock">PURE MOCK · 无物理动作</span>
+          <span className={`connection connection-${state.connection}`}>
+            <i /> WebSocket {connectionLabel}
+          </span>
+          <StatusPill value={session?.state ?? "NO_SESSION"} muted={!session} />
+        </div>
+      </header>
+
+      <section className="command-bar" aria-label="Demo 场景控制">
+        <div className="scenario-buttons">
+          {SCENARIOS.map((item) => (
+            <button
+              key={item.scenario}
+              className={item.tone === "primary" ? "primary" : "secondary"}
+              disabled={busy}
+              onClick={() => void startScenario(item.scenario)}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+        <div className="session-meta">
+          <span>SESSION</span>
+          <code data-testid="session-id">{session?.session_id ?? "—"}</code>
+          <button className="danger" disabled={!session?.active || busy} onClick={resetDemo}>
+            重置当前 Demo
+          </button>
+        </div>
+      </section>
+
+      {error && <div className="error-banner" role="alert">{error}</div>}
+
+      <section className="dashboard-grid">
+        <section className="panel perception-panel">
+          <div className="panel-title">
+            <div><span className="eyebrow">01 · PERCEPTION</span><h2>感知区</h2></div>
+            <StatusPill value={session?.perception_source ?? "MOCK"} />
+          </div>
+          <div
+            className={`mock-scene ${session?.person_present ? "person-present" : ""}`}
+            data-testid="mock-scene"
+          >
+            <div className="scene-grid" />
+            <div className="room-label">LIVING ROOM · SYNTHETIC FRAME</div>
+            <div className="person-shape"><span /><i /></div>
+            {session?.person_present && (
+              <div className="detection-box">
+                <span>PERSON 0.98</span><i className="corner c1" /><i className="corner c2" />
+                <i className="corner c3" /><i className="corner c4" />
+              </div>
+            )}
+            <div className="scene-footer">
+              <span>{session?.person_present ? "● PERSON PRESENT" : "○ NO PERSON"}</span>
+              <span>CAMERA OFFLINE · MOCK ACTIVE</span>
+            </div>
+          </div>
+          <div className="agent-list">
+            <div><span>Vision Agent</span><strong>{session ? "MOCK_READY" : "IDLE"}</strong></div>
+            <div><span>人物事件</span><strong>{session?.person_present ? "PERSON_DETECTED" : session && !session.active ? "PERSON_LEFT" : "—"}</strong></div>
+            <div><span>Step3-VL</span><strong>{session?.step3_output ? "STRUCTURED_OUTPUT" : session ? "NO_OUTPUT" : "IDLE"}</strong></div>
+            <div><span>交互来源</span><strong>{session?.interaction_source ?? "NONE"}</strong></div>
+          </div>
+        </section>
+
+        <section className="panel decision-panel">
+          <div className="panel-title">
+            <div><span className="eyebrow">02 · REASONING</span><h2>交互与判断</h2></div>
+            <span className="state-code" data-testid="state">{session?.state ?? "NO_SESSION"}</span>
+          </div>
+
+          <div className="transcript-block">
+            <span className="section-label">ASR · MOCK TRANSCRIPT</span>
+            <p>{session?.transcript ?? "等待合成输入。"}</p>
+            {session?.last_text_input && <blockquote>文本澄清：{session.last_text_input}</blockquote>}
+          </div>
+
+          <div className="clarification-control">
+            <label htmlFor="clarification-text">文本输入备用入口</label>
+            {session?.step3_output?.clarification_candidates?.[0] && (
+              <p className="clarification-question">
+                {session.step3_output.clarification_candidates[0].question}
+              </p>
+            )}
+            <div className="input-row">
+              <select
+                id="clarification-text"
+                value={textInput}
+                disabled={session?.state !== "CLARIFICATION_REQUIRED" || busy}
+                onChange={(event) => setTextInput(event.target.value as DemoText)}
+              >
+                {TEXT_OPTIONS.map((option) => <option key={option}>{option}</option>)}
+              </select>
+              <button
+                disabled={session?.state !== "CLARIFICATION_REQUIRED" || !session.active || busy}
+                onClick={submitText}
+              >
+                提交澄清
+              </button>
+            </div>
+            <small>仅接受固定 Demo 选项；不进行自由文本模型推理。</small>
+          </div>
+
+          <div className="reasoning-stages">
+            <article>
+              <span className="stage-number">A</span>
+              <div className="stage-content">
+                <div className="stage-title"><strong>Step3 结构化输出</strong><span>模型不授权</span></div>
+                {orderedHypotheses.length ? orderedHypotheses.map((item) => (
+                  <div className="hypothesis" key={item.label}>
+                    <div><span>{LABELS[item.label] ?? item.label}</span><strong>{Math.round(item.confidence * 100)}%</strong></div>
+                    <div className="confidence-track"><i style={{ width: `${item.confidence * 100}%` }} /></div>
+                  </div>
+                )) : <p className="empty-copy">暂无候选状态。</p>}
+                {session?.step3_output?.recommendation_reason?.length ? (
+                  <div className="recommendation-reasons">
+                    <span className="section-label">Step3 推荐理由 · 仅供 Policy 参考</span>
+                    {session.step3_output.recommendation_reason.map((reason) => (
+                      <p key={reason.code}><code>{reason.code}</code>{reason.text}</p>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            </article>
+            <article>
+              <span className="stage-number policy">B</span>
+              <div className="stage-content">
+                <div className="stage-title"><strong>Policy Engine 决策</strong><span>确定性阈值</span></div>
+                {policyEvent ? (
+                  <div className="policy-grid">
+                    <span>最高置信度 <b>{Number(policy.top_confidence).toFixed(2)}</b></span>
+                    <span>候选差值 <b>{Number(policy.confidence_gap).toFixed(2)}</b></span>
+                    <span>是否澄清 <b>{String(policy.required).toUpperCase()}</b></span>
+                  </div>
+                ) : <p className="empty-copy">等待 Policy Event。</p>}
+              </div>
+            </article>
+            <article>
+              <span className="stage-number user">C</span>
+              <div className="stage-content">
+                <div className="stage-title"><strong>用户授权</strong><span>Action ID 逐一确认</span></div>
+                <p>{session?.clarification_answer ? `澄清标签：${LABELS[session.clarification_answer] ?? session.clarification_answer}` : "尚未完成澄清。"}</p>
+              </div>
+            </article>
+            <article>
+              <span className="stage-number result">D</span>
+              <div className="stage-content">
+                <div className="stage-title"><strong>系统响应 / 执行结果</strong><span>后端状态派生</span></div>
+                <p data-testid="system-response">{session ? STATE_COPY[session.state] ?? session.state : "请从上方启动一个场景。"}</p>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <aside className="right-column">
+          <section className="panel compact-panel">
+            <div className="panel-title"><div><span className="eyebrow">03 · CONTEXT</span><h2>环境与记忆</h2></div></div>
+            <div className="weather-card">
+              <span className="weather-icon">24°</span>
+              <div><strong>{String(weather.condition ?? "Mock weather")}</strong><small>城市码 310000 · connector</small></div>
+              <ScopeBadge scope={outboundEvent?.network_scope ?? "INTERNET"} />
+            </div>
+            <div className="memory-header">
+              <span className="section-label">已确认 SQLite 记忆</span>
+              <button className="text-button" disabled={busy} onClick={() => void confirmMemory()}>确认示例偏好</button>
+            </div>
+            <div className="memory-list">
+              {state.memories.length ? state.memories.map((memory) => (
+                <div className="memory-item" key={memory.memory_id}>
+                  <div><strong>工作日晚间 · 舒缓钢琴</strong><code>{memory.memory_id}</code></div>
+                  <button className="icon-button" aria-label="删除记忆" disabled={busy} onClick={() => void deleteMemory(memory)}>×</button>
+                </div>
+              )) : <p className="empty-copy">当前没有已确认记忆。</p>}
+            </div>
+          </section>
+
+          <ActionCard
+            title="Music Action"
+            proposal={session?.music_action ?? null}
+            persisted={musicPersistent}
+            session={session}
+            enabled={actionButtonsEnabled(session, "music")}
+            busy={busy}
+            onDecision={(approved) => decide(session?.music_action ?? null, approved)}
+            testId="music-action-id"
+          />
+          <ActionCard
+            title="AC Action"
+            proposal={session?.ac_action ?? null}
+            persisted={acPersistent}
+            session={session}
+            enabled={actionButtonsEnabled(session, "ac")}
+            busy={busy}
+            onDecision={(approved) => decide(session?.ac_action ?? null, approved)}
+            testId="ac-action-id"
+          />
+
+          <section className="panel compact-panel privacy-panel">
+            <div className="card-heading">
+              <div><span className="eyebrow">PRIVACY GUARD</span><h3>{violationPaths.length ? "REJECTED" : outboundEvent ? "PASSED" : "WAITING"}</h3></div>
+              <ScopeBadge scope={outboundEvent?.network_scope ?? "LOCAL"} />
+            </div>
+            {violationPaths.length > 0 && (
+              <div className="violation-list">{violationPaths.map((path) => <code key={path}>{path}</code>)}</div>
+            )}
+            <span className="section-label">实际外发 JSON</span>
+            <pre className="outbound-json" data-testid="outbound-json">
+              {outboundEvent ? pretty(outbound) : "// 请求未发送或尚未产生"}
+            </pre>
+            <small>{outboundEvent ? "via external-connector = true" : violationPaths.length ? "Privacy Guard 在 send boundary 前阻断" : "等待网络事件"}</small>
+          </section>
+        </aside>
+      </section>
+
+      <section className="panel timeline-panel" data-testid="timeline">
+        <div className="panel-title">
+          <div><span className="eyebrow">04 · LIVE AUDIT</span><h2>Agent 事件时间线</h2></div>
+          <span className="event-count">{state.events.length} REAL BACKEND EVENTS</span>
+        </div>
+        <div className="timeline-table">
+          <div className="timeline-head"><span>时间</span><span>Agent / Event</span><span>网络</span><span>Action</span><span>延迟</span><span>状态</span></div>
+          {state.events.length ? [...state.events].reverse().map((event: AuditEvent) => (
+            <details className="timeline-row" key={event.event_id}>
+              <summary>
+                <time title={event.timestamp}>{timeLabel(event.timestamp)}</time>
+                <span><strong>{event.source_agent}</strong><small>{event.event_type}</small></span>
+                <ScopeBadge scope={event.network_scope} />
+                <code>{event.action_id ?? "—"}</code>
+                <span>{event.latency_ms === null ? "—" : `${event.latency_ms} ms`}</span>
+                <StatusPill value={event.status} />
+              </summary>
+              <pre>{pretty(event.payload)}</pre>
+            </details>
+          )) : <div className="timeline-empty">启动场景后，真实后端 Event 将在这里回放并实时追加。</div>}
+        </div>
+      </section>
+
+      <footer>
+        <span>PHASE 2 · LOCAL DEMO SURFACE</span>
+        <span>Step3 提议 ≠ Policy 决策 ≠ 用户授权 ≠ Mock 执行</span>
+        <span data-testid="completion">{session?.state === "COMPLETED" ? "5/5 验收候选：COMPLETED" : "NO PHYSICAL DEVICE CONTROL"}</span>
+      </footer>
+    </main>
+  );
+}
+
+export default App;

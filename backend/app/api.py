@@ -10,6 +10,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import Field, ValidationError
 
+from backend.app.console_assets import ConsoleAssetResponse, ConsoleAssets
 from backend.app.orchestrator import (
     InvalidOperation,
     MockScenario,
@@ -41,11 +42,27 @@ class AuthorizationRequest(StrictModel):
     simulate_failure: bool = False
 
 
+TextInputValue = Literal["主要是身体累", "主要是心情低落", "其他原因"]
+
+
+class TextInputRequest(StrictModel):
+    text: TextInputValue
+
+
+class ResetSessionRequest(StrictModel):
+    pass
+
+
 class DemoASGIApp:
-    def __init__(self, orchestrator: Orchestrator | None = None) -> None:
+    def __init__(
+        self,
+        orchestrator: Orchestrator | None = None,
+        console_assets: ConsoleAssets | None = None,
+    ) -> None:
         self.orchestrator = orchestrator or Orchestrator(
             persistence=SQLitePersistence()
         )
+        self.console_assets = console_assets or ConsoleAssets()
 
     async def __call__(
         self,
@@ -71,6 +88,14 @@ class DemoASGIApp:
         method = str(scope.get("method", "GET")).upper()
         path = str(scope.get("path", "/"))
         try:
+            if method == "GET" and path == "/console":
+                await _redirect_response(send, "/console/")
+                return
+
+            if method == "GET" and path.startswith("/console/"):
+                await _asset_response(send, self.console_assets.resolve(path))
+                return
+
             if method == "GET" and path == "/health":
                 await _json_response(send, 200, {"status": "ok", "mode": "PURE_MOCK"})
                 return
@@ -137,6 +162,26 @@ class DemoASGIApp:
                 session = self.orchestrator.clarify(
                     clarification_match.group(1), request.answer
                 )
+                await _json_response(send, 200, self.orchestrator.snapshot(session.session_id))
+                return
+
+            text_input_match = re.fullmatch(
+                r"/v1/mock/sessions/([A-Za-z0-9._:-]+)/text-input", path
+            )
+            if method == "POST" and text_input_match:
+                request = TextInputRequest.model_validate(await _read_json(receive))
+                session = self.orchestrator.submit_text(
+                    text_input_match.group(1), request.text
+                )
+                await _json_response(send, 200, self.orchestrator.snapshot(session.session_id))
+                return
+
+            reset_match = re.fullmatch(
+                r"/v1/mock/sessions/([A-Za-z0-9._:-]+)/reset", path
+            )
+            if method == "POST" and reset_match:
+                ResetSessionRequest.model_validate(await _read_json(receive))
+                session = self.orchestrator.reset_session(reset_match.group(1))
                 await _json_response(send, 200, self.orchestrator.snapshot(session.session_id))
                 return
 
@@ -267,6 +312,33 @@ async def _json_response(send: ASGISend, status: int, body: dict[str, Any]) -> N
         }
     )
     await send({"type": "http.response.body", "body": encoded})
+
+
+async def _redirect_response(send: ASGISend, location: str) -> None:
+    await send(
+        {
+            "type": "http.response.start",
+            "status": 307,
+            "headers": [(b"location", location.encode("ascii")), (b"content-length", b"0")],
+        }
+    )
+    await send({"type": "http.response.body", "body": b""})
+
+
+async def _asset_response(send: ASGISend, response: ConsoleAssetResponse) -> None:
+    await send(
+        {
+            "type": "http.response.start",
+            "status": response.status,
+            "headers": [
+                (b"content-type", response.content_type.encode("ascii")),
+                (b"content-length", str(len(response.body)).encode("ascii")),
+                (b"cache-control", response.cache_control.encode("ascii")),
+                (b"x-content-type-options", b"nosniff"),
+            ],
+        }
+    )
+    await send({"type": "http.response.body", "body": response.body})
 
 
 async def _websocket_json(send: ASGISend, body: dict[str, Any]) -> None:
