@@ -1,0 +1,512 @@
+"""Pure-Mock Phase 1B Orchestrator and in-memory Session State."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from enum import StrEnum
+from threading import RLock
+from typing import Any
+from uuid import uuid4
+
+from external_connector.contracts import ConnectorRejectedError
+from external_connector.mock import MockConnectorTransportError, MockExternalConnector
+
+from backend.app.audit import InMemoryAuditLog
+from backend.app.mocks import (
+    ASRMockError,
+    ActionMockError,
+    CameraMockError,
+    MockAC,
+    MockASR,
+    MockMemory,
+    MockMusic,
+    MockStep3,
+    MockVision,
+    Step3MockTimeout,
+)
+from backend.app.policy import (
+    ensure_action_executable,
+    ensure_authorization_transition,
+    evaluate_clarification,
+)
+from backend.app.schemas.actions import (
+    ACActionPayload,
+    ACMode,
+    ActionAuthorization,
+    ActionProposal,
+    ActionResult,
+    ActionType,
+    AuthorizationStatus,
+    MusicActionPayload,
+)
+from backend.app.schemas.events import NetworkScope
+from backend.app.schemas.step3 import StateLabel, Step3Output
+from backend.app.state_machine import DemoState, ensure_state_transition
+
+
+Clock = Callable[[], datetime]
+
+
+class MockScenario(StrEnum):
+    SUCCESS = "success"
+    CAMERA_FAILED = "camera_failed"
+    ASR_FAILED = "asr_failed"
+    MODEL_TIMEOUT = "model_timeout"
+    API_FAILED = "api_failed"
+    PRIVACY_REJECTED = "privacy_rejected"
+
+
+class SessionNotFound(KeyError):
+    pass
+
+
+class InvalidOperation(ValueError):
+    pass
+
+
+@dataclass(slots=True)
+class SessionState:
+    session_id: str
+    state: DemoState = DemoState.IDLE
+    state_history: list[DemoState] = field(default_factory=lambda: [DemoState.IDLE])
+    transcript: str | None = None
+    step3_output: Step3Output | None = None
+    clarification_answer: StateLabel | None = None
+    music_action: ActionProposal | None = None
+    ac_action: ActionProposal | None = None
+    authorizations: dict[str, ActionAuthorization] = field(default_factory=dict)
+    results: dict[str, ActionResult] = field(default_factory=dict)
+
+    def snapshot(self, event_count: int) -> dict[str, Any]:
+        def dump(value: Any) -> Any:
+            return value.model_dump(mode="json") if value is not None else None
+
+        return {
+            "session_id": self.session_id,
+            "state": self.state.value,
+            "state_history": [item.value for item in self.state_history],
+            "transcript": self.transcript,
+            "step3_output": dump(self.step3_output),
+            "clarification_answer": (
+                self.clarification_answer.value if self.clarification_answer else None
+            ),
+            "music_action": dump(self.music_action),
+            "ac_action": dump(self.ac_action),
+            "authorizations": {
+                action_id: authorization.model_dump(mode="json")
+                for action_id, authorization in self.authorizations.items()
+            },
+            "results": {
+                action_id: result.model_dump(mode="json")
+                for action_id, result in self.results.items()
+            },
+            "event_count": event_count,
+            "storage": "IN_MEMORY_MOCK_ONLY",
+        }
+
+
+class Orchestrator:
+    """Coordinates only deterministic and synthetic Phase 1B components."""
+
+    def __init__(
+        self,
+        *,
+        clock: Clock | None = None,
+        audit_log: InMemoryAuditLog | None = None,
+        connector: MockExternalConnector | None = None,
+        vision: MockVision | None = None,
+        asr: MockASR | None = None,
+        step3: MockStep3 | None = None,
+        memory: MockMemory | None = None,
+        music: MockMusic | None = None,
+        ac: MockAC | None = None,
+    ) -> None:
+        self.clock = clock or (lambda: datetime.now(timezone.utc))
+        self.audit_log = audit_log or InMemoryAuditLog()
+        self.connector = connector or MockExternalConnector()
+        self.vision = vision or MockVision()
+        self.asr = asr or MockASR()
+        self.step3 = step3 or MockStep3()
+        self.memory = memory or MockMemory()
+        self.music = music or MockMusic()
+        self.ac = ac or MockAC()
+        self.sessions: dict[str, SessionState] = {}
+        self._lock = RLock()
+
+    def start_session(self, scenario: MockScenario = MockScenario.SUCCESS) -> SessionState:
+        with self._lock:
+            session = SessionState(session_id=f"session-{uuid4().hex}")
+            self.sessions[session.session_id] = session
+            self.audit_log.record(
+                session_id=session.session_id,
+                event_type="SESSION_CREATED",
+                payload={"initial_state": DemoState.IDLE.value, "mock": True},
+                status="CREATED",
+            )
+
+            try:
+                self.vision.detect_person(fail=scenario is MockScenario.CAMERA_FAILED)
+            except CameraMockError:
+                return self._transition(session, DemoState.CAMERA_FAILED, {"mock": True})
+            self._transition(session, DemoState.PERSON_DETECTED, {"mock": True})
+
+            weather_payload: dict[str, Any] = {"city_code": "310000"}
+            if scenario is MockScenario.PRIVACY_REJECTED:
+                weather_payload["context"] = {"rawAudio": "synthetic-forbidden-value"}
+            if scenario is MockScenario.API_FAILED:
+                self.connector.fail_next = True
+            raw_request = {
+                "request_id": f"request-{uuid4().hex}",
+                "source_agent": "weather-agent",
+                "destination": "WEATHER_API",
+                "network_scope": "INTERNET",
+                "payload": weather_payload,
+                "created_at": self._now(),
+            }
+            try:
+                weather_response = self.connector.send(raw_request)
+            except ConnectorRejectedError:
+                record = self.connector.audit_sink.records[-1]
+                return self._transition(
+                    session,
+                    DemoState.PRIVACY_REJECTED,
+                    {
+                        "privacy_result": record.privacy_result,
+                        "violation_paths": list(record.violation_paths),
+                        "request_sent": False,
+                    },
+                )
+            except MockConnectorTransportError:
+                return self._transition(
+                    session,
+                    DemoState.API_FAILED,
+                    {"mock": True, "request_sent_to_mock": True},
+                )
+
+            approved = self.connector.sent_requests[-1]
+            self.audit_log.record(
+                session_id=session.session_id,
+                event_type="INTERNET_MOCK_REQUEST",
+                payload={
+                    "destination": approved.destination.value,
+                    "outbound_payload": approved.payload,
+                    "via_external_connector": True,
+                    "mock": True,
+                },
+                status="SUCCEEDED",
+                network_scope=NetworkScope.INTERNET,
+                source_agent="external-connector",
+                latency_ms=weather_response.latency_ms,
+            )
+            weather_body = weather_response.body if isinstance(weather_response.body, dict) else {}
+            self._transition(
+                session,
+                DemoState.CONTEXT_READY,
+                {"weather": weather_body, "mock": True},
+            )
+            self._transition(session, DemoState.LISTENING, {"mock": True})
+
+            try:
+                session.transcript = self.asr.transcribe(
+                    fail=scenario is MockScenario.ASR_FAILED
+                )
+            except ASRMockError:
+                return self._transition(session, DemoState.ASR_FAILED, {"mock": True})
+            self._transition(session, DemoState.MOOD_ANALYSIS, {"mock": True})
+
+            try:
+                session.step3_output = self.step3.analyze(
+                    fail=scenario is MockScenario.MODEL_TIMEOUT
+                )
+            except Step3MockTimeout:
+                return self._transition(session, DemoState.MODEL_TIMEOUT, {"mock": True})
+
+            decision = evaluate_clarification(session.step3_output.state_hypotheses)
+            self.audit_log.record(
+                session_id=session.session_id,
+                event_type="POLICY_CLARIFICATION_DECISION",
+                payload={
+                    "required": decision.required,
+                    "top_confidence": decision.top_confidence,
+                    "confidence_gap": decision.confidence_gap,
+                    "reason_codes": list(decision.reason_codes),
+                    "model_prose_used_as_command": False,
+                },
+                status="SUCCEEDED",
+                source_agent="policy-engine",
+            )
+            if decision.required:
+                return self._transition(
+                    session,
+                    DemoState.CLARIFICATION_REQUIRED,
+                    {"reason_codes": list(decision.reason_codes)},
+                )
+            return self._prepare_actions(session)
+
+    def clarify(self, session_id: str, answer: StateLabel) -> SessionState:
+        with self._lock:
+            session = self.get_session(session_id)
+            if session.state is not DemoState.CLARIFICATION_REQUIRED:
+                raise InvalidOperation("session is not waiting for clarification")
+            if not isinstance(answer, StateLabel):
+                raise InvalidOperation("clarification answer must be a StateLabel")
+            session.clarification_answer = answer
+            self._transition(
+                session,
+                DemoState.USER_CLARIFIED,
+                {"answer": answer.value, "mock": True},
+            )
+            return self._prepare_actions(session)
+
+    def authorize(
+        self,
+        session_id: str,
+        action_id: str,
+        approved: bool,
+        *,
+        simulate_failure: bool = False,
+    ) -> SessionState:
+        with self._lock:
+            session = self.get_session(session_id)
+            proposal = self._expected_proposal(session)
+            if proposal is None or proposal.action_id != action_id:
+                self.audit_log.record(
+                    session_id=session.session_id,
+                    event_type="AUTHORIZATION_REJECTED",
+                    payload={"reason": "ACTION_ID_MISMATCH"},
+                    status="REJECTED",
+                    action_id=action_id if action_id.startswith(("music-", "ac-")) else None,
+                    source_agent="authorization-manager",
+                )
+                raise InvalidOperation("authorization action_id does not match pending action")
+
+            now = self._now()
+            previous = session.authorizations[proposal.action_id]
+            if now >= proposal.expires_at or now >= previous.expires_at:
+                session.authorizations[proposal.action_id] = ActionAuthorization(
+                    action_id=proposal.action_id,
+                    action_type=proposal.action_type,
+                    authorization_status=AuthorizationStatus.EXPIRED,
+                    decided_at=now,
+                    expires_at=proposal.expires_at,
+                )
+                self._transition(
+                    session,
+                    DemoState.ACTION_EXPIRED,
+                    {"reason": "AUTHORIZATION_EXPIRED"},
+                    action_id=proposal.action_id,
+                )
+                return self._continue_after_terminal_action(session, proposal.action_type)
+
+            candidate = ActionAuthorization(
+                action_id=proposal.action_id,
+                action_type=proposal.action_type,
+                authorization_status=(
+                    AuthorizationStatus.APPROVED if approved else AuthorizationStatus.REJECTED
+                ),
+                decided_at=now,
+                expires_at=proposal.expires_at,
+            )
+            session.authorizations[proposal.action_id] = ensure_authorization_transition(
+                previous, candidate
+            )
+            if not approved:
+                self._transition(
+                    session,
+                    DemoState.ACTION_REJECTED,
+                    {"reason": "USER_REJECTED"},
+                    action_id=proposal.action_id,
+                )
+                return self._continue_after_terminal_action(session, proposal.action_type)
+
+            ensure_action_executable(proposal, candidate, now)
+            if proposal.action_type is ActionType.PLAY_MUSIC:
+                self._transition(
+                    session,
+                    DemoState.MUSIC_AUTHORIZED,
+                    {"authorization": "APPROVED"},
+                    action_id=proposal.action_id,
+                )
+                self.music.fail_next = simulate_failure
+                try:
+                    result = self.music.execute(proposal, now)
+                except ActionMockError:
+                    self._transition(
+                        session,
+                        DemoState.ACTION_FAILED,
+                        {"mock": True, "physical_action_performed": False},
+                        action_id=proposal.action_id,
+                    )
+                    return self._continue_after_terminal_action(session, proposal.action_type)
+                session.results[proposal.action_id] = result
+                self._record_mock_result(session, result, NetworkScope.LOCAL)
+                self._transition(
+                    session,
+                    DemoState.MUSIC_EXECUTED,
+                    {"mock": True, "physical_action_performed": False},
+                    action_id=proposal.action_id,
+                )
+                return self._transition(
+                    session,
+                    DemoState.WAITING_AC_AUTHORIZATION,
+                    {"pending_action_id": session.ac_action.action_id},
+                    action_id=session.ac_action.action_id,
+                )
+
+            self._transition(
+                session,
+                DemoState.AC_AUTHORIZED,
+                {"authorization": "APPROVED"},
+                action_id=proposal.action_id,
+            )
+            self.ac.fail_next = simulate_failure
+            try:
+                result = self.ac.execute(proposal, now)
+            except ActionMockError:
+                self._transition(
+                    session,
+                    DemoState.ACTION_FAILED,
+                    {"mock": True, "physical_action_performed": False},
+                    action_id=proposal.action_id,
+                )
+                return self._continue_after_terminal_action(session, proposal.action_type)
+            session.results[proposal.action_id] = result
+            self._record_mock_result(session, result, NetworkScope.LOCAL)
+            self._transition(
+                session,
+                DemoState.AC_EXECUTED,
+                {"mock": True, "physical_action_performed": False},
+                action_id=proposal.action_id,
+            )
+            return self._transition(session, DemoState.COMPLETED, {"mock": True})
+
+    def get_session(self, session_id: str) -> SessionState:
+        try:
+            return self.sessions[session_id]
+        except KeyError as error:
+            raise SessionNotFound(session_id) from error
+
+    def snapshot(self, session_id: str) -> dict[str, Any]:
+        session = self.get_session(session_id)
+        return session.snapshot(len(self.audit_log.list_events(session_id)))
+
+    def _prepare_actions(self, session: SessionState) -> SessionState:
+        memory = self.memory.retrieve_confirmed_preferences()
+        self._transition(session, DemoState.MEMORY_RETRIEVED, memory)
+        now = self._now()
+        expires_at = now + timedelta(minutes=5)
+        session.music_action = ActionProposal(
+            action_id=f"music-{uuid4().hex}",
+            session_id=session.session_id,
+            action_type=ActionType.PLAY_MUSIC,
+            payload=MusicActionPayload(track_id="calm_piano_01"),
+            proposed_at=now,
+            expires_at=expires_at,
+        )
+        session.ac_action = ActionProposal(
+            action_id=f"ac-{uuid4().hex}",
+            session_id=session.session_id,
+            action_type=ActionType.SET_AC,
+            payload=ACActionPayload(
+                device_id="living_room_ac_mock",
+                mode=ACMode.HEAT,
+                target_temperature=24,
+                duration_minutes=30,
+            ),
+            proposed_at=now,
+            expires_at=expires_at,
+        )
+        for proposal in (session.music_action, session.ac_action):
+            session.authorizations[proposal.action_id] = ActionAuthorization(
+                action_id=proposal.action_id,
+                action_type=proposal.action_type,
+                authorization_status=AuthorizationStatus.PENDING,
+                decided_at=None,
+                expires_at=proposal.expires_at,
+            )
+        self._transition(
+            session,
+            DemoState.ACTION_PROPOSED,
+            {
+                "music_action_id": session.music_action.action_id,
+                "ac_action_id": session.ac_action.action_id,
+                "independent_authorization": True,
+            },
+        )
+        return self._transition(
+            session,
+            DemoState.WAITING_MUSIC_AUTHORIZATION,
+            {"pending_action_id": session.music_action.action_id},
+            action_id=session.music_action.action_id,
+        )
+
+    def _expected_proposal(self, session: SessionState) -> ActionProposal | None:
+        if session.state is DemoState.WAITING_MUSIC_AUTHORIZATION:
+            return session.music_action
+        if session.state is DemoState.WAITING_AC_AUTHORIZATION:
+            return session.ac_action
+        return None
+
+    def _continue_after_terminal_action(
+        self, session: SessionState, action_type: ActionType
+    ) -> SessionState:
+        if action_type is ActionType.PLAY_MUSIC:
+            return self._transition(
+                session,
+                DemoState.WAITING_AC_AUTHORIZATION,
+                {"pending_action_id": session.ac_action.action_id},
+                action_id=session.ac_action.action_id,
+            )
+        return self._transition(session, DemoState.COMPLETED, {"mock": True})
+
+    def _record_mock_result(
+        self,
+        session: SessionState,
+        result: ActionResult,
+        network_scope: NetworkScope,
+    ) -> None:
+        self.audit_log.record(
+            session_id=session.session_id,
+            event_type="ACTION_MOCK_RESULT",
+            payload=result.result,
+            status=result.execution_status.value,
+            action_id=result.action_id,
+            network_scope=network_scope,
+            source_agent=(
+                "music-mock" if result.action_type is ActionType.PLAY_MUSIC else "ac-mock"
+            ),
+            latency_ms=0,
+        )
+
+    def _transition(
+        self,
+        session: SessionState,
+        target: DemoState,
+        details: dict[str, Any],
+        *,
+        action_id: str | None = None,
+    ) -> SessionState:
+        previous = session.state
+        ensure_state_transition(previous, target)
+        session.state = target
+        session.state_history.append(target)
+        self.audit_log.record(
+            session_id=session.session_id,
+            event_type="STATE_TRANSITION",
+            payload={
+                "from_state": previous.value,
+                "to_state": target.value,
+                "details": details,
+            },
+            status=target.value,
+            action_id=action_id,
+        )
+        return session
+
+    def _now(self) -> datetime:
+        value = self.clock()
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("orchestrator clock must return a timezone-aware datetime")
+        return value

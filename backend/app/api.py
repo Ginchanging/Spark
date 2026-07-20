@@ -1,0 +1,244 @@
+"""Minimal dependency-light ASGI HTTP/WebSocket API for the Phase 1B Mock chain."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+from collections.abc import Awaitable, Callable
+from typing import Annotated, Any, Literal
+
+from pydantic import Field, ValidationError
+
+from backend.app.orchestrator import (
+    InvalidOperation,
+    MockScenario,
+    Orchestrator,
+    SessionNotFound,
+)
+from backend.app.schemas.base import StrictModel
+from backend.app.schemas.step3 import StateLabel
+
+
+ASGIReceive = Callable[[], Awaitable[dict[str, Any]]]
+ASGISend = Callable[[dict[str, Any]], Awaitable[None]]
+MockScenarioValue = Annotated[MockScenario, Field(strict=False)]
+StateLabelValue = Annotated[StateLabel, Field(strict=False)]
+
+
+class CreateSessionRequest(StrictModel):
+    scenario: MockScenarioValue = MockScenario.SUCCESS
+
+
+class ClarificationRequest(StrictModel):
+    answer: StateLabelValue
+
+
+class AuthorizationRequest(StrictModel):
+    approved: bool
+    simulate_failure: bool = False
+
+
+class DemoASGIApp:
+    def __init__(self, orchestrator: Orchestrator | None = None) -> None:
+        self.orchestrator = orchestrator or Orchestrator()
+
+    async def __call__(
+        self,
+        scope: dict[str, Any],
+        receive: ASGIReceive,
+        send: ASGISend,
+    ) -> None:
+        scope_type = scope.get("type")
+        if scope_type == "http":
+            await self._handle_http(scope, receive, send)
+            return
+        if scope_type == "websocket":
+            await self._handle_websocket(scope, receive, send)
+            return
+        if scope_type == "lifespan":
+            await self._handle_lifespan(receive, send)
+            return
+        raise RuntimeError(f"unsupported ASGI scope type: {scope_type}")
+
+    async def _handle_http(
+        self, scope: dict[str, Any], receive: ASGIReceive, send: ASGISend
+    ) -> None:
+        method = str(scope.get("method", "GET")).upper()
+        path = str(scope.get("path", "/"))
+        try:
+            if method == "GET" and path == "/health":
+                await _json_response(send, 200, {"status": "ok", "mode": "PURE_MOCK"})
+                return
+
+            if method == "POST" and path == "/v1/mock/sessions":
+                request = CreateSessionRequest.model_validate(await _read_json(receive))
+                session = self.orchestrator.start_session(request.scenario)
+                await _json_response(send, 201, self.orchestrator.snapshot(session.session_id))
+                return
+
+            session_match = re.fullmatch(r"/v1/mock/sessions/([A-Za-z0-9._:-]+)", path)
+            if method == "GET" and session_match:
+                await _json_response(
+                    send, 200, self.orchestrator.snapshot(session_match.group(1))
+                )
+                return
+
+            event_match = re.fullmatch(
+                r"/v1/mock/sessions/([A-Za-z0-9._:-]+)/events", path
+            )
+            if method == "GET" and event_match:
+                session_id = event_match.group(1)
+                self.orchestrator.get_session(session_id)
+                events = [
+                    event.model_dump(mode="json")
+                    for event in self.orchestrator.audit_log.list_events(session_id)
+                ]
+                await _json_response(send, 200, {"events": events})
+                return
+
+            clarification_match = re.fullmatch(
+                r"/v1/mock/sessions/([A-Za-z0-9._:-]+)/clarifications", path
+            )
+            if method == "POST" and clarification_match:
+                request = ClarificationRequest.model_validate(await _read_json(receive))
+                session = self.orchestrator.clarify(
+                    clarification_match.group(1), request.answer
+                )
+                await _json_response(send, 200, self.orchestrator.snapshot(session.session_id))
+                return
+
+            authorization_match = re.fullmatch(
+                r"/v1/mock/sessions/([A-Za-z0-9._:-]+)/actions/"
+                r"([A-Za-z0-9._:-]+)/authorization",
+                path,
+            )
+            if method == "POST" and authorization_match:
+                request = AuthorizationRequest.model_validate(await _read_json(receive))
+                session = self.orchestrator.authorize(
+                    authorization_match.group(1),
+                    authorization_match.group(2),
+                    request.approved,
+                    simulate_failure=request.simulate_failure,
+                )
+                await _json_response(send, 200, self.orchestrator.snapshot(session.session_id))
+                return
+
+            await _json_response(send, 404, {"error": "NOT_FOUND"})
+        except ValidationError as error:
+            await _json_response(
+                send,
+                422,
+                {
+                    "error": "VALIDATION_ERROR",
+                    "details": error.errors(include_url=False, include_input=False),
+                },
+            )
+        except json.JSONDecodeError:
+            await _json_response(send, 400, {"error": "INVALID_JSON"})
+        except SessionNotFound:
+            await _json_response(send, 404, {"error": "SESSION_NOT_FOUND"})
+        except InvalidOperation as error:
+            await _json_response(send, 409, {"error": "INVALID_OPERATION", "detail": str(error)})
+
+    async def _handle_websocket(
+        self, scope: dict[str, Any], receive: ASGIReceive, send: ASGISend
+    ) -> None:
+        path = str(scope.get("path", "/"))
+        match = re.fullmatch(r"/v1/mock/sessions/([A-Za-z0-9._:-]+)/events", path)
+        first_message = await receive()
+        if first_message.get("type") != "websocket.connect":
+            await send({"type": "websocket.close", "code": 4400})
+            return
+        if not match:
+            await send({"type": "websocket.close", "code": 4404})
+            return
+        session_id = match.group(1)
+        try:
+            self.orchestrator.get_session(session_id)
+        except SessionNotFound:
+            await send({"type": "websocket.close", "code": 4404})
+            return
+
+        await send({"type": "websocket.accept"})
+        queue: asyncio.Queue[Any] = asyncio.Queue()
+        loop = asyncio.get_running_loop()
+
+        def publish(event: Any) -> None:
+            loop.call_soon_threadsafe(queue.put_nowait, event)
+
+        unsubscribe = self.orchestrator.audit_log.subscribe(session_id, publish)
+        try:
+            for event in self.orchestrator.audit_log.list_events(session_id):
+                await _websocket_json(send, event.model_dump(mode="json"))
+
+            receive_task = asyncio.create_task(receive())
+            while True:
+                event_task = asyncio.create_task(queue.get())
+                done, _ = await asyncio.wait(
+                    {receive_task, event_task}, return_when=asyncio.FIRST_COMPLETED
+                )
+                if receive_task in done:
+                    message = receive_task.result()
+                    event_task.cancel()
+                    if message.get("type") == "websocket.disconnect":
+                        return
+                    receive_task = asyncio.create_task(receive())
+                if event_task in done:
+                    event = event_task.result()
+                    await _websocket_json(send, event.model_dump(mode="json"))
+        finally:
+            unsubscribe()
+
+    async def _handle_lifespan(self, receive: ASGIReceive, send: ASGISend) -> None:
+        while True:
+            message = await receive()
+            if message.get("type") == "lifespan.startup":
+                await send({"type": "lifespan.startup.complete"})
+            elif message.get("type") == "lifespan.shutdown":
+                await send({"type": "lifespan.shutdown.complete"})
+                return
+
+
+async def _read_json(receive: ASGIReceive) -> dict[str, Any]:
+    body = bytearray()
+    while True:
+        message = await receive()
+        if message.get("type") != "http.request":
+            continue
+        body.extend(message.get("body", b""))
+        if not message.get("more_body", False):
+            break
+    if not body:
+        return {}
+    value = json.loads(body.decode("utf-8"))
+    if not isinstance(value, dict):
+        raise json.JSONDecodeError("request body must be an object", str(value), 0)
+    return value
+
+
+async def _json_response(send: ASGISend, status: int, body: dict[str, Any]) -> None:
+    encoded = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    await send(
+        {
+            "type": "http.response.start",
+            "status": status,
+            "headers": [
+                (b"content-type", b"application/json; charset=utf-8"),
+                (b"content-length", str(len(encoded)).encode("ascii")),
+            ],
+        }
+    )
+    await send({"type": "http.response.body", "body": encoded})
+
+
+async def _websocket_json(send: ASGISend, body: dict[str, Any]) -> None:
+    await send(
+        {
+            "type": "websocket.send",
+            "text": json.dumps(body, ensure_ascii=False, separators=(",", ":")),
+        }
+    )
+
+
+app = DemoASGIApp()
