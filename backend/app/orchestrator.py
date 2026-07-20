@@ -1,4 +1,4 @@
-"""Pure-Mock Phase 1B Orchestrator and in-memory Session State."""
+"""Pure-Mock orchestrator with optional Phase 1C SQLite persistence."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from uuid import uuid4
 from external_connector.contracts import ConnectorRejectedError
 from external_connector.mock import MockConnectorTransportError, MockExternalConnector
 
-from backend.app.audit import InMemoryAuditLog
+from backend.app.audit import InMemoryAuditLog, PersistentAuditLog
 from backend.app.mocks import (
     ASRMockError,
     ActionMockError,
@@ -31,6 +31,7 @@ from backend.app.policy import (
     ensure_authorization_transition,
     evaluate_clarification,
 )
+from backend.app.persistence import SQLitePersistence
 from backend.app.schemas.actions import (
     ACActionPayload,
     ACMode,
@@ -39,9 +40,15 @@ from backend.app.schemas.actions import (
     ActionResult,
     ActionType,
     AuthorizationStatus,
+    ExecutionStatus,
     MusicActionPayload,
 )
 from backend.app.schemas.events import NetworkScope
+from backend.app.schemas.persistence import (
+    MemoryConfirmationRequest,
+    MemoryRecord,
+    PersistedAction,
+)
 from backend.app.schemas.step3 import StateLabel, Step3Output
 from backend.app.state_machine import DemoState, ensure_state_transition
 
@@ -79,7 +86,7 @@ class SessionState:
     authorizations: dict[str, ActionAuthorization] = field(default_factory=dict)
     results: dict[str, ActionResult] = field(default_factory=dict)
 
-    def snapshot(self, event_count: int) -> dict[str, Any]:
+    def snapshot(self, event_count: int, *, persistent: bool = False) -> dict[str, Any]:
         def dump(value: Any) -> Any:
             return value.model_dump(mode="json") if value is not None else None
 
@@ -103,7 +110,7 @@ class SessionState:
                 for action_id, result in self.results.items()
             },
             "event_count": event_count,
-            "storage": "IN_MEMORY_MOCK_ONLY",
+            "storage": "SQLITE_DEMO" if persistent else "IN_MEMORY_MOCK_ONLY",
         }
 
 
@@ -122,9 +129,13 @@ class Orchestrator:
         memory: MockMemory | None = None,
         music: MockMusic | None = None,
         ac: MockAC | None = None,
+        persistence: SQLitePersistence | None = None,
     ) -> None:
         self.clock = clock or (lambda: datetime.now(timezone.utc))
-        self.audit_log = audit_log or InMemoryAuditLog()
+        self.persistence = persistence
+        self.audit_log = audit_log or (
+            PersistentAuditLog(persistence) if persistence is not None else InMemoryAuditLog()
+        )
         self.connector = connector or MockExternalConnector()
         self.vision = vision or MockVision()
         self.asr = asr or MockASR()
@@ -134,9 +145,11 @@ class Orchestrator:
         self.ac = ac or MockAC()
         self.sessions: dict[str, SessionState] = {}
         self._lock = RLock()
+        self._persistence_ready = False
 
     def start_session(self, scenario: MockScenario = MockScenario.SUCCESS) -> SessionState:
         with self._lock:
+            self.initialize_persistence()
             session = SessionState(session_id=f"session-{uuid4().hex}")
             self.sessions[session.session_id] = session
             self.audit_log.record(
@@ -292,6 +305,9 @@ class Orchestrator:
                     decided_at=now,
                     expires_at=proposal.expires_at,
                 )
+                self._persist_authorization(
+                    session, proposal.action_id, AuthorizationStatus.EXPIRED, now
+                )
                 self._transition(
                     session,
                     DemoState.ACTION_EXPIRED,
@@ -312,6 +328,9 @@ class Orchestrator:
             session.authorizations[proposal.action_id] = ensure_authorization_transition(
                 previous, candidate
             )
+            self._persist_authorization(
+                session, proposal.action_id, candidate.authorization_status, now
+            )
             if not approved:
                 self._transition(
                     session,
@@ -329,10 +348,14 @@ class Orchestrator:
                     {"authorization": "APPROVED"},
                     action_id=proposal.action_id,
                 )
+                self._persist_running(session, proposal.action_id)
                 self.music.fail_next = simulate_failure
                 try:
                     result = self.music.execute(proposal, now)
                 except ActionMockError:
+                    result = self._failed_mock_result(proposal, now)
+                    session.results[proposal.action_id] = result
+                    self._persist_result(session, result)
                     self._transition(
                         session,
                         DemoState.ACTION_FAILED,
@@ -341,6 +364,7 @@ class Orchestrator:
                     )
                     return self._continue_after_terminal_action(session, proposal.action_type)
                 session.results[proposal.action_id] = result
+                self._persist_result(session, result)
                 self._record_mock_result(session, result, NetworkScope.LOCAL)
                 self._transition(
                     session,
@@ -361,10 +385,14 @@ class Orchestrator:
                 {"authorization": "APPROVED"},
                 action_id=proposal.action_id,
             )
+            self._persist_running(session, proposal.action_id)
             self.ac.fail_next = simulate_failure
             try:
                 result = self.ac.execute(proposal, now)
             except ActionMockError:
+                result = self._failed_mock_result(proposal, now)
+                session.results[proposal.action_id] = result
+                self._persist_result(session, result)
                 self._transition(
                     session,
                     DemoState.ACTION_FAILED,
@@ -373,6 +401,7 @@ class Orchestrator:
                 )
                 return self._continue_after_terminal_action(session, proposal.action_type)
             session.results[proposal.action_id] = result
+            self._persist_result(session, result)
             self._record_mock_result(session, result, NetworkScope.LOCAL)
             self._transition(
                 session,
@@ -390,10 +419,61 @@ class Orchestrator:
 
     def snapshot(self, session_id: str) -> dict[str, Any]:
         session = self.get_session(session_id)
-        return session.snapshot(len(self.audit_log.list_events(session_id)))
+        return session.snapshot(
+            len(self.audit_log.list_events(session_id)),
+            persistent=self.persistence is not None,
+        )
+
+    def initialize_persistence(self) -> None:
+        if self.persistence is None or self._persistence_ready:
+            return
+        with self._lock:
+            if self._persistence_ready:
+                return
+            self.persistence.initialize()
+            self.persistence.recover_actions(self._now())
+            self._persistence_ready = True
+
+    def confirm_memory(self, request: MemoryConfirmationRequest) -> MemoryRecord:
+        persistence = self._require_persistence()
+        record = persistence.confirm_memory(request, self._now())
+        self.audit_log.record(
+            session_id="session-memory-api",
+            event_type="MEMORY_CONFIRMED",
+            payload={"memory_id": record.memory_id, "confirmed": True},
+            status="SUCCEEDED",
+            source_agent="memory-api",
+        )
+        return record
+
+    def list_memories(self) -> list[MemoryRecord]:
+        return self._require_persistence().list_memories()
+
+    def delete_memory(self, memory_id: str) -> bool:
+        deleted = self._require_persistence().delete_memory(memory_id)
+        if deleted:
+            self.audit_log.record(
+                session_id="session-memory-api",
+                event_type="MEMORY_DELETED",
+                payload={"memory_id": memory_id},
+                status="SUCCEEDED",
+                source_agent="memory-api",
+            )
+        return deleted
+
+    def get_persisted_action(self, action_id: str) -> PersistedAction:
+        return self._require_persistence().get_action(action_id)
 
     def _prepare_actions(self, session: SessionState) -> SessionState:
-        memory = self.memory.retrieve_confirmed_preferences()
+        if self.persistence is None:
+            memory: dict[str, Any] = self.memory.retrieve_confirmed_preferences()
+        else:
+            memories = self.list_memories()
+            memory = {
+                "confirmed": bool(memories),
+                "preferences": [item.preference for item in memories],
+                "storage": "SQLITE_DEMO",
+            }
         self._transition(session, DemoState.MEMORY_RETRIEVED, memory)
         now = self._now()
         expires_at = now + timedelta(minutes=5)
@@ -426,6 +506,19 @@ class Orchestrator:
                 decided_at=None,
                 expires_at=proposal.expires_at,
             )
+        if self.persistence is not None:
+            self.persistence.create_actions((session.music_action, session.ac_action))
+            for proposal in (session.music_action, session.ac_action):
+                self.audit_log.record(
+                    session_id=session.session_id,
+                    event_type="ACTION_PERSISTED",
+                    payload={
+                        "authorization_status": AuthorizationStatus.PENDING.value,
+                        "execution_status": ExecutionStatus.NOT_STARTED.value,
+                    },
+                    status="CREATED",
+                    action_id=proposal.action_id,
+                )
         self._transition(
             session,
             DemoState.ACTION_PROPOSED,
@@ -479,6 +572,75 @@ class Orchestrator:
             ),
             latency_ms=0,
         )
+
+    def _persist_authorization(
+        self,
+        session: SessionState,
+        action_id: str,
+        status: AuthorizationStatus,
+        now: datetime,
+    ) -> None:
+        if self.persistence is None:
+            return
+        self.persistence.update_authorization(action_id, status, now)
+        self.audit_log.record(
+            session_id=session.session_id,
+            event_type="ACTION_AUTHORIZATION_UPDATED",
+            payload={"authorization_status": status.value},
+            status=status.value,
+            action_id=action_id,
+            source_agent="authorization-manager",
+        )
+
+    def _persist_running(self, session: SessionState, action_id: str) -> None:
+        if self.persistence is None:
+            return
+        self.persistence.mark_running(action_id)
+        self.audit_log.record(
+            session_id=session.session_id,
+            event_type="ACTION_EXECUTION_UPDATED",
+            payload={"execution_status": ExecutionStatus.RUNNING.value},
+            status=ExecutionStatus.RUNNING.value,
+            action_id=action_id,
+            source_agent="action-executor",
+        )
+
+    def _persist_result(self, session: SessionState, result: ActionResult) -> None:
+        if self.persistence is None:
+            return
+        self.persistence.finish_action(result)
+        self.audit_log.record(
+            session_id=session.session_id,
+            event_type="ACTION_EXECUTION_UPDATED",
+            payload={
+                "execution_status": result.execution_status.value,
+                "mock": True,
+                "physical_action_performed": False,
+            },
+            status=result.execution_status.value,
+            action_id=result.action_id,
+            source_agent="action-executor",
+        )
+
+    @staticmethod
+    def _failed_mock_result(proposal: ActionProposal, now: datetime) -> ActionResult:
+        return ActionResult(
+            action_id=proposal.action_id,
+            action_type=proposal.action_type,
+            execution_status=ExecutionStatus.FAILED,
+            result={
+                "code": "MOCK_EXECUTION_FAILED",
+                "mock": True,
+                "physical_action_performed": False,
+            },
+            completed_at=now,
+        )
+
+    def _require_persistence(self) -> SQLitePersistence:
+        if self.persistence is None:
+            raise InvalidOperation("SQLite persistence is not enabled")
+        self.initialize_persistence()
+        return self.persistence
 
     def _transition(
         self,

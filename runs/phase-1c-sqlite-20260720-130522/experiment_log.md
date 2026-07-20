@@ -1,0 +1,101 @@
+# Experiment Log: phase-1c-sqlite
+
+Run id: `phase-1c-sqlite-20260720-130522`
+Created: `2026-07-20T05:05:22.226718+00:00`
+Root: `D:\Workshop\Spark`
+
+## Baseline Context
+
+- See `task_profile.md`.
+
+## Experiments
+
+### EXP-001
+
+- Status: actual
+- Timestamp: 2026-07-20T13:07:00+08:00
+- Goal: Establish the unchanged Phase 1A/1B baseline before Phase 1C edits.
+- Command: `python -m unittest discover -v`
+- Working directory: `D:\Workshop\Spark`
+- Code path: Existing repository before persistence implementation.
+- Inputs: Synthetic unit/contract/privacy/Mock scenario fixtures only.
+- Outputs: Console unittest report.
+- Seed/environment: Python 3.11.9; deterministic tests; no random seed required.
+- Local metrics: 82 tests run, 82 passed, 0 failures, 0 errors, 5/5 fixed Mock E2E samples inside the E2E test.
+- Submission score:
+- Artifact hashes:
+- What changed: Nothing; read-only baseline.
+- Conclusion: Baseline is green and Phase 1C must preserve all 82 tests.
+- Evidence: Tool output from this run in the Codex session.
+
+### EXP-002
+
+- Status: failed
+- Timestamp: 2026-07-20T13:20:00+08:00
+- Goal: Run the first Phase 1C persistence suite.
+- Command: `python -m unittest discover -s tests\phase1c -t . -v`
+- Working directory: `D:\Workshop\Spark`
+- Code path: Initial SQLite implementation and `tests/phase1c`.
+- Inputs: Synthetic temporary SQLite databases only.
+- Outputs: Console unittest report.
+- Seed/environment: Python 3.11.9; SQLite WAL mode; Windows temporary directories.
+- Local metrics: 15 tests discovered; run failed with connection-handle cleanup errors and strict-boolean validation failures.
+- Submission score: Not applicable.
+- Artifact hashes: Not recorded for failed intermediate state.
+- What changed: First persistence implementation relative to the 82-test baseline.
+- Conclusion: `sqlite3.Connection` context management commits but does not close on Windows; `Literal[True]` alone accepted integer `1`.
+- Evidence: The failing tool output and tracebacks in this Codex session.
+
+### EXP-003
+
+- Status: actual
+- Timestamp: 2026-07-20T13:27:00+08:00
+- Goal: Verify the repaired Phase 1C implementation.
+- Command: `python -m unittest discover -s tests\phase1c -t . -v`
+- Working directory: `D:\Workshop\Spark`
+- Code path: Final SQLite connection lifecycle, strict request validation, recovery, API, and tests.
+- Inputs: Synthetic temporary SQLite databases only.
+- Outputs: Console unittest report.
+- Seed/environment: Python 3.11.9; deterministic tests.
+- Local metrics: 15 tests run, 15 passed, 0 failures, 0 errors; persistent fixed Mock E2E completed 5/5 samples.
+- Submission score: Not applicable.
+- Artifact hashes: See `evidence_ledger.csv`.
+- What changed: Explicit connection closing, strict pre-validation of `confirmed`, JSON-safe validation errors, and expanded terminal Action API assertions.
+- Conclusion: Phase 1C acceptance behaviors pass in isolation.
+- Evidence: Tool output from the successful Phase 1C run in this Codex session.
+
+### EXP-004
+
+- Status: actual
+- Timestamp: 2026-07-20T13:30:00+08:00
+- Goal: Run the complete Phase 1A/1B/1C regression suite.
+- Command: `$env:PYTHONDONTWRITEBYTECODE='1'; python -m unittest discover -v`
+- Working directory: `D:\Workshop\Spark`
+- Code path: Final working tree before repository hygiene checks.
+- Inputs: Synthetic contract, privacy, Mock scenario, and temporary SQLite fixtures only.
+- Outputs: Console unittest report.
+- Seed/environment: Python 3.11.9; deterministic tests; bytecode generation disabled.
+- Local metrics: 97 tests run, 97 passed, 0 failures, 0 errors; includes the original 82 tests plus 15 Phase 1C tests.
+- Submission score: Not applicable.
+- Artifact hashes: See `evidence_ledger.csv`.
+- What changed: Full regression after Phase 1C implementation.
+- Conclusion: No Phase 1A/1B regression detected, and Phase 1C is green.
+- Evidence: Tool output from the successful full-suite run in this Codex session.
+
+### EXP-005
+
+- Status: actual
+- Timestamp: 2026-07-20T13:34:00+08:00
+- Goal: Verify lazy import behavior and repository hygiene.
+- Command: Import `backend.app.api` with bytecode disabled; scan trailing whitespace; run `git diff --check`, `git diff --stat`, and `git status --short`.
+- Working directory: `D:\Workshop\Spark`
+- Code path: Final Phase 1C working tree.
+- Inputs: Source tree only; no runtime database.
+- Outputs: Console checks and Git status.
+- Seed/environment: Python 3.11.9; no random seed.
+- Local metrics: Default database absent before and after module import; no trailing whitespace in new files; `git diff --check` exit 0; zero remaining `__pycache__` directories.
+- Submission score: Not applicable.
+- Artifact hashes: SQLite implementation `a8318f22e892816c36e2c3b063b296f4ddb044b2fe48fb4ef84cd8b1f7d8d3b5`; persistent E2E test `035be3eaefb0e3c3c5ec97211e85e5ee7ad692e7fd8a129abc804623306aba58`.
+- What changed: Evidence ledger updated and generated bytecode caches removed.
+- Conclusion: Import remains lazy and the final working tree contains only intended source, tests, ignore rules, and evidence records.
+- Evidence: `evidence_ledger.csv` and final tool output in this Codex session.

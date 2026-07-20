@@ -1,4 +1,4 @@
-"""Minimal dependency-light ASGI HTTP/WebSocket API for the Phase 1B Mock chain."""
+"""Minimal ASGI API for the Mock chain and Phase 1C persistence endpoints."""
 
 from __future__ import annotations
 
@@ -16,7 +16,9 @@ from backend.app.orchestrator import (
     Orchestrator,
     SessionNotFound,
 )
+from backend.app.persistence import ActionNotFound, SQLitePersistence
 from backend.app.schemas.base import StrictModel
+from backend.app.schemas.persistence import MemoryConfirmationRequest
 from backend.app.schemas.step3 import StateLabel
 
 
@@ -41,7 +43,9 @@ class AuthorizationRequest(StrictModel):
 
 class DemoASGIApp:
     def __init__(self, orchestrator: Orchestrator | None = None) -> None:
-        self.orchestrator = orchestrator or Orchestrator()
+        self.orchestrator = orchestrator or Orchestrator(
+            persistence=SQLitePersistence()
+        )
 
     async def __call__(
         self,
@@ -75,6 +79,34 @@ class DemoASGIApp:
                 request = CreateSessionRequest.model_validate(await _read_json(receive))
                 session = self.orchestrator.start_session(request.scenario)
                 await _json_response(send, 201, self.orchestrator.snapshot(session.session_id))
+                return
+
+            if method == "POST" and path == "/v1/memories/confirm":
+                request = MemoryConfirmationRequest.model_validate(await _read_json(receive))
+                memory = self.orchestrator.confirm_memory(request)
+                await _json_response(send, 201, memory.model_dump(mode="json"))
+                return
+
+            if method == "GET" and path == "/v1/memories":
+                memories = [
+                    item.model_dump(mode="json")
+                    for item in self.orchestrator.list_memories()
+                ]
+                await _json_response(send, 200, {"memories": memories})
+                return
+
+            memory_match = re.fullmatch(r"/v1/memories/([A-Za-z0-9._:-]+)", path)
+            if method == "DELETE" and memory_match:
+                if not self.orchestrator.delete_memory(memory_match.group(1)):
+                    await _json_response(send, 404, {"error": "MEMORY_NOT_FOUND"})
+                    return
+                await _json_response(send, 200, {"deleted": True})
+                return
+
+            action_match = re.fullmatch(r"/v1/actions/([A-Za-z0-9._:-]+)", path)
+            if method == "GET" and action_match:
+                action = self.orchestrator.get_persisted_action(action_match.group(1))
+                await _json_response(send, 200, action.model_dump(mode="json"))
                 return
 
             session_match = re.fullmatch(r"/v1/mock/sessions/([A-Za-z0-9._:-]+)", path)
@@ -131,13 +163,17 @@ class DemoASGIApp:
                 422,
                 {
                     "error": "VALIDATION_ERROR",
-                    "details": error.errors(include_url=False, include_input=False),
+                    "details": error.errors(
+                        include_url=False, include_input=False, include_context=False
+                    ),
                 },
             )
         except json.JSONDecodeError:
             await _json_response(send, 400, {"error": "INVALID_JSON"})
         except SessionNotFound:
             await _json_response(send, 404, {"error": "SESSION_NOT_FOUND"})
+        except ActionNotFound:
+            await _json_response(send, 404, {"error": "ACTION_NOT_FOUND"})
         except InvalidOperation as error:
             await _json_response(send, 409, {"error": "INVALID_OPERATION", "detail": str(error)})
 
@@ -194,6 +230,7 @@ class DemoASGIApp:
         while True:
             message = await receive()
             if message.get("type") == "lifespan.startup":
+                self.orchestrator.initialize_persistence()
                 await send({"type": "lifespan.startup.complete"})
             elif message.get("type") == "lifespan.shutdown":
                 await send({"type": "lifespan.shutdown.complete"})

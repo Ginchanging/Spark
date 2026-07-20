@@ -14,6 +14,12 @@ from .actions import (
 )
 from .events import Event, NetworkScope, PrivacyLevel
 from .network import ACPayload, MusicPayload, NetworkCall, NetworkDestination, WeatherPayload
+from .persistence import (
+    MemoryConfirmationRequest,
+    MemoryRecord,
+    PersistedAction,
+    PersistedAuditRecord,
+)
 from .step3 import (
     ClarificationCandidate,
     RecommendationCandidate,
@@ -39,10 +45,14 @@ __all__ = [
     "ExecutionStatus",
     "MusicActionPayload",
     "MusicPayload",
+    "MemoryConfirmationRequest",
+    "MemoryRecord",
     "NetworkCall",
     "NetworkDestination",
     "NetworkScope",
     "PrivacyLevel",
+    "PersistedAction",
+    "PersistedAuditRecord",
     "RecommendationCandidate",
     "RecommendationReason",
     "RecommendationType",
